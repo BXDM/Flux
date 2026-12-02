@@ -71,13 +71,13 @@ Flux 是纯本地播放器：只打开本地文件，不联网（FFmpeg 协议�
 
 ## 图标
 
-和 Flick、Folio 同一套视觉：软件图标用珊瑚粉渐变（#FFA88C → #FF5C86 → #DC2360），柔和投影，7 px 圆角。
+软件图标和 Flick 同一套卡片规格（5:4、宽 98% 画布、圆角 14%、上下渐变、不加外投影），颜色换成蓝（#8FD6FF → #2F7CF0），和珊瑚粉的 Flick / Folio 区分开。
 视频文件图标是横版胶片（4:3、上下各一排 4 个方孔）+ 格式名标签（Arial Black），按格式分色，一眼分出格式。
 全部以 SVG 为源，改了 SVG 跑 `./build.sh icon`。
 
 | 文件 | 用途 |
 |---|---|
-| `src/res/app-icon.svg` / `app-icon-small.svg` | 软件图标：圆角屏幕 + 播放三角 + 带拖动点的进度条（拖动跟手是 Flux 的招牌）；小于 48 px 用去掉投影和进度条的小图 |
+| `src/res/app-icon.svg` / `app-icon-small.svg` | 软件图标：蓝色胶片卡片，上下各 4 个方孔 + 中间播放三角，方孔和三角带柔和投影与渐变；小于 48 px 用只有卡片和三角的小图 |
 | `src/res/filetypes/ft_*.ico` | 视频文件类型图标，每种格式一个（15 种，16–256 px），由 `tools/filetype_icons.cpp` 生成（Direct2D 直接画，DirectWrite 写格式名）。MP4/M4V 蓝、MKV 紫、MOV 灰蓝、WebM 绿、AVI 橙、WMV 天蓝、FLV 红、TS/M2TS/MTS 靛蓝、3GP 青绿、MPG/MPEG 金、OGV 粉；≤ 32 px 用不写字的简化版 |
 | `src/res/ui/*.svg` | 界面图标，24×24：13% 半透明填充 + 2 px 圆角描边，颜色写 currentColor（运行时换成白色 / 深色）；只有闭合轮廓才加填充 |
 
