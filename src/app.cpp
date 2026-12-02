@@ -4,6 +4,7 @@
 #include <imm.h>
 #include <shellapi.h>
 #include <timeapi.h>
+#include <wincodec.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -289,11 +290,11 @@ D2D1_RECT_F App::buttonRect(Btn btn) const {
     const float cy = float(clientH_) - std::round(32 * k);
     Bar b = bar();
     const float r = b.right + std::round(8 * k);  // 右边图标视觉上对齐进度条右端
-    // 左：时间；中：播放；右：音量按钮、音量条、全屏
+    // 左：播放、时间；右：音量按钮、音量条、全屏
     const float volW = std::round(80 * k) + 2 * std::round(6 * k);  // 音量条连同两侧间距
     float x = 0;
     switch (btn) {
-    case BtnPlay: x = std::round((float(clientW_) - s) / 2); break;  // 正中间
+    case BtnPlay: x = b.left - std::round(8 * k); break;  // 左下，图标视觉上对齐进度条左端
     case BtnVolume: x = r - 2 * s - volW; break;
     case BtnFullscreen: x = r - s; break;
     case BtnMinimize:
@@ -694,6 +695,29 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
         msgFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     if (timeFont_) timeFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    glyphFont_.Reset();  // 系统标题栏按钮的图标字体，10 逻辑像素
+    renderer_.dwrite()->CreateTextFormat(L"Segoe MDL2 Assets", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 10 * k, L"zh-CN",
+                                         &glyphFont_);
+    if (glyphFont_) {
+        glyphFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        glyphFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    appIcon_.Reset();  // 程序图标（16 逻辑像素那一档），经 WIC 转成 D2D 位图
+    {
+        const int is = int(std::round(16 * k));
+        if (HICON hi = static_cast<HICON>(LoadImageW(inst_, MAKEINTRESOURCEW(IDI_APP), IMAGE_ICON, is, is, 0))) {
+            ComPtr<IWICImagingFactory> wic;
+            ComPtr<IWICBitmap> wb;
+            ComPtr<IWICFormatConverter> cv;
+            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+                SUCCEEDED(wic->CreateBitmapFromHICON(hi, &wb)) && SUCCEEDED(wic->CreateFormatConverter(&cv)) &&
+                SUCCEEDED(cv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                         WICBitmapPaletteTypeCustom)))
+                dc->CreateBitmapFromWicBitmap(cv.Get(), nullptr, &appIcon_);
+            DestroyIcon(hi);
+        }
+    }
     titleFont_.Reset();
     std::wstring face;
     float fpx;
@@ -744,35 +768,42 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     const float k = k_, w = float(clientW_), h = float(clientH_);
     ComPtr<ID2D1DeviceContext5> dc5;
     dc->QueryInterface(IID_PPV_ARGS(&dc5));
-    auto icon = [&](D2D1_RECT_F r, ID2D1SvgDocument* doc, float size) {
-        const float is = std::round(size * k), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
-        const float x = std::round(cx - is / 2), y = std::round(cy - is / 2);
-        if (dc5 && doc) drawSvg(dc5.Get(), doc, D2D1::RectF(x, y, x + is, y + is));
-    };
 
-    // 全屏顶栏（代替系统标题栏）：文件名 + 最小化 / 退出全屏 / 关闭
+    // 全屏顶栏：照着系统（深色）标题栏画——纯黑底、左边程序图标 + “文件名 - Flux”，
+    // 右边按钮用系统标题栏自己的图标字体 Segoe MDL2 Assets（最小化 E921 / 还原 E923 / 关闭 E8BB），
+    // 尺寸和字体也取自系统（readCaptionMetrics）。真正全屏的窗口没有系统标题栏，临时加回来会把整个画面往下挤
     if (st.topBar) {
         const float tb = topBarHeight();
-        dc->FillRectangle(D2D1::RectF(0, 0, w, tb * 1.8f), topShade_.Get());
+        brush_->SetColor(D2D1::ColorF(0, 0, 0, 1));
+        dc->FillRectangle(D2D1::RectF(0, 0, w, tb), brush_.Get());
+        static const wchar_t glyphs[] = {0xE921, 0xE923, 0xE8BB};
+        int gi = 0;
         for (Btn id : {BtnMinimize, BtnRestore, BtnClose}) {
             D2D1_RECT_F r = buttonRect(id);
-            if (hoverBtn_ == id) {  // 关闭悬停变红，和系统标题栏一致
-                brush_->SetColor(id == BtnClose ? D2D1::ColorF(0.91f, 0.07f, 0.14f, 0.95f) : D2D1::ColorF(1, 1, 1, 0.16f));
+            const bool hot = hoverBtn_ == id;
+            if (hot) {  // 系统深色标题栏：普通按钮悬停浅灰，关闭悬停红底
+                brush_->SetColor(id == BtnClose ? D2D1::ColorF(0xE81123) : D2D1::ColorF(1, 1, 1, 0.1f));
                 dc->FillRectangle(r, brush_.Get());
             }
-            // 图标框按顶栏高的 0.6 取：24 网格里的线约 10 逻辑像素，和系统按钮字形一样大
-            icon(r, id == BtnMinimize ? icMin_.Get() : id == BtnRestore ? icFullExit_.Get() : icClose_.Get(),
-                 captionH_.load() * 0.6f);
+            brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
+            if (glyphFont_) dc->DrawText(&glyphs[gi], 1, glyphFont_.Get(), r, brush_.Get());
+            ++gi;
+        }
+        float tx = 8 * k;
+        if (appIcon_) {  // 程序图标，16 逻辑像素，和系统一样
+            const float is = std::round(16 * k), iy = std::round((tb - is) / 2);
+            dc->DrawBitmap(appIcon_.Get(), D2D1::RectF(tx, iy, tx + is, iy + is));
+            tx += is + 6 * k;
         }
         std::wstring t;
         {
             std::lock_guard ul(uiMu_);
-            t = title_;
+            t = title_ + L" - Flux";
         }
-        if (titleFont_ && !t.empty()) {
-            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.92f));
-            const float right = buttonRect(BtnMinimize).left - 16 * k;
-            dc->DrawText(t.c_str(), UINT32(t.size()), titleFont_.Get(), D2D1::RectF(12 * k, 0, right, tb), brush_.Get());
+        if (titleFont_) {
+            brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
+            const float right = buttonRect(BtnMinimize).left - 8 * k;
+            dc->DrawText(t.c_str(), UINT32(t.size()), titleFont_.Get(), D2D1::RectF(tx, 0, right, tb), brush_.Get());
         }
     }
 
@@ -824,10 +855,9 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         text = fmtTime(st.pos, hours) + L" / " + fmtTime(st.dur, hours);
     }
     D2D1_RECT_F pb = buttonRect(BtnPlay);
-    const float tl = bar().left;  // 时间放最左，和进度条左端对齐
     if (timeFont_ && !text.empty())
         dc->DrawText(text.c_str(), UINT32(text.size()), timeFont_.Get(),
-                     D2D1::RectF(tl, pb.top, std::min(pb.left - 8 * k, tl + 300 * k), pb.bottom), brush_.Get());
+                     D2D1::RectF(pb.right + 10 * k, pb.top, pb.right + 300 * k, pb.bottom), brush_.Get());
 }
 
 void App::renderLoop() {

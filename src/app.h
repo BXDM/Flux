@@ -160,7 +160,8 @@ private:
     ComPtr<IDWriteTextFormat> timeFont_, msgFont_;
     ComPtr<ID2D1SvgDocument> icPlay_, icPause_, icFull_, icFullExit_;  // 界面图标（白色）
     ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_, icMin_, icClose_;
-    ComPtr<IDWriteTextFormat> titleFont_;
+    ComPtr<IDWriteTextFormat> titleFont_, glyphFont_;
+    ComPtr<ID2D1Bitmap> appIcon_;
     float resK_ = 0;
     float shadeH_ = 0;
 
