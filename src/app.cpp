@@ -25,6 +25,27 @@ constexpr UINT_PTR TIMER_SCRIPT = 2;
 constexpr double kHideMs = 2000;      // 播放中鼠标不动多久隐藏控件
 const wchar_t kClass[] = L"FluxPlayer";
 
+// Segoe UI 的大写字母高度（em 的比例），文字竖直居中用
+float capHeightEm(IDWriteFactory* f) {
+    static float cached = 0;
+    if (cached > 0) return cached;
+    cached = 0.7f;
+    ComPtr<IDWriteFontCollection> col;
+    UINT32 idx = 0;
+    BOOL exists = FALSE;
+    ComPtr<IDWriteFontFamily> fam;
+    ComPtr<IDWriteFont> font;
+    if (SUCCEEDED(f->GetSystemFontCollection(&col)) && SUCCEEDED(col->FindFamilyName(L"Segoe UI", &idx, &exists)) &&
+        exists && SUCCEEDED(col->GetFontFamily(idx, &fam)) &&
+        SUCCEEDED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                            DWRITE_FONT_STYLE_NORMAL, &font))) {
+        DWRITE_FONT_METRICS m{};
+        font->GetMetrics(&m);
+        if (m.designUnitsPerEm) cached = float(m.capHeight) / m.designUnitsPerEm;
+    }
+    return cached;
+}
+
 // 分辨率标签：按画面档位取名（长边或短边任一达到就算，兼容 1920×800 这类宽银幕和竖屏）
 std::wstring resolutionTag(int w, int h) {
     if (w <= 0 || h <= 0) return {};
@@ -878,11 +899,19 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     D2D1_RECT_F pb = buttonRect(BtnPlay);
     if (!timeFont_ || text.empty()) return;
     const float tx = pb.right + 10 * k;
+    // 文字按大写字母（数字）高度的中线对齐到按钮图标中线，而不是按行框居中（行框含下伸部，字会偏低）
+    const float cy = std::round((pb.top + pb.bottom) / 2 - std::round(22 * k) / 2) + std::round(22 * k) / 2;
+    auto capTop = [&](IDWriteTextLayout* l, float size) {
+        l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        DWRITE_LINE_METRICS lm{};
+        UINT32 n = 0;
+        l->GetLineMetrics(&lm, 1, &n);
+        return std::round(cy - lm.baseline + capHeightEm(renderer_.dwrite()) * size / 2);
+    };
     ComPtr<IDWriteTextLayout> tl;
-    renderer_.dwrite()->CreateTextLayout(text.c_str(), UINT32(text.size()), timeFont_.Get(), 300 * k, pb.bottom - pb.top,
-                                         &tl);
+    renderer_.dwrite()->CreateTextLayout(text.c_str(), UINT32(text.size()), timeFont_.Get(), 300 * k, 40 * k, &tl);
     if (!tl) return;
-    dc->DrawTextLayout(D2D1::Point2F(tx, pb.top), tl.Get(), brush_.Get());
+    dc->DrawTextLayout(D2D1::Point2F(tx, capTop(tl.Get(), 13 * k)), tl.Get(), brush_.Get());
 
     // 分辨率标签：时间右边一个描边小圆角框（4K / 1080P …）
     if (!tagFont_ || !player_ || !player_->infoReady()) return;
@@ -896,13 +925,13 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     DWRITE_TEXT_METRICS gm{};
     gl->GetMetrics(&gm);
     const float gw = std::round(gm.width + 10 * k), gh = std::round(16 * k);
-    const float gx = std::round(tx + tm.width + 10 * k), gy = std::round((pb.top + pb.bottom - gh) / 2);
+    const float gx = std::round(tx + tm.width + 10 * k), gy = std::round(cy - gh / 2);
     const float sw = std::max(1.0f, std::round(k));
     const D2D1_RECT_F gr = D2D1::RectF(gx + sw / 2, gy + sw / 2, gx + gw - sw / 2, gy + gh - sw / 2);
     brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.7f));
     dc->DrawRoundedRectangle(D2D1::RoundedRect(gr, 3 * k, 3 * k), brush_.Get(), sw);
     brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.9f));
-    dc->DrawTextLayout(D2D1::Point2F(gx + (gw - 200 * k) / 2, gy), gl.Get(), brush_.Get());
+    dc->DrawTextLayout(D2D1::Point2F(gx + (gw - 200 * k) / 2, capTop(gl.Get(), 10.5f * k)), gl.Get(), brush_.Get());
 }
 
 void App::renderLoop() {
