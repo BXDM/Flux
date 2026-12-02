@@ -35,7 +35,7 @@ void Player::stop() {
     vdec_.close();
     avcodec_free_context(&adec_);
     swr_free(&swr_);
-    avformat_close_input(&fmt_);
+    closeInput(&fmt_);
 }
 
 void Player::load(std::wstring path) {

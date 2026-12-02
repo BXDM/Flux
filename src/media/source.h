@@ -21,10 +21,13 @@ struct MediaInfo {
     std::string vcodec, acodec;
 };
 
-// abort 置位后阻塞中的 I/O 立即返回。失败返回空并写 err。
+// abort 置位后阻塞中的 I/O 立即返回。失败返回空并写 err。用完必须 closeInput（自定义读取层要自己释放）。
 AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, bool probeStreams, std::string* err);
 // 从已打开的上下文整理流信息、读关键帧索引
 MediaInfo describe(AVFormatContext* fmt);
+void closeInput(AVFormatContext** fmt);
+// 映射的网络盘（DRIVE_REMOTE）或 UNC 共享路径
+bool isNetworkPath(const std::wstring& path);
 std::string toUtf8(const std::wstring& s);
 // FFmpeg 自己的日志：开了 FLUX_TRACE 时把警告和错误转进打点日志（网络问题好查），否则全部静默
 void initFfmpegLog();

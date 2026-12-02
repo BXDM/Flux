@@ -23,7 +23,7 @@ void Scrubber::stop() {
     cache_.clear();
     dec_.close();
     av_packet_free(&pkt_);
-    avformat_close_input(&fmt_);
+    closeInput(&fmt_);
     avcodec_parameters_free(&par_);
 }
 
@@ -50,6 +50,12 @@ bool Scrubber::takeNewer(Req* r) {
 }
 
 void Scrubber::run(std::wstring path) {
+    // 网络盘：开播时不开第二个连接（会和播放管线抢带宽、拖慢首帧），等第一次拖动再打开
+    if (isNetworkPath(path)) {
+        std::unique_lock lk(reqMu_);
+        reqCv_.wait(lk, [&] { return abort_ || req_.gen > 0; });
+        if (abort_) return;
+    }
     double t0 = nowMs();
     std::string err;
     fmt_ = openInput(path, &abort_, false, &err);
