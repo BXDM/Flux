@@ -793,7 +793,7 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         if (appIcon_) {  // 程序图标，16 逻辑像素，和系统一样
             const float is = std::round(16 * k), iy = std::round((tb - is) / 2);
             dc->DrawBitmap(appIcon_.Get(), D2D1::RectF(tx, iy, tx + is, iy + is));
-            tx += is + 6 * k;
+            tx += is + 10 * k;  // 图标和标题之间留出间隔
         }
         std::wstring t;
         {

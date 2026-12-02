@@ -301,6 +301,8 @@ void drawIcon(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
 // 胶片造型：横向长方形（aspect = 宽 / 高，4:3 或 5:4），上下两条深色片边带一排齿孔，中间画面区放播放三角，
 // 格式名标签挂在底边正中。≤ 32 px 用简化版：上下片边各 3 个孔 + 播放三角，不写字
 void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, float size, float aspect) {
+    // 软件图标照 Flick 的卡片规格：宽占满画布 98%、5:4、不加外投影，任务栏里和 Flick 一样大
+    if (gApp) aspect = 1.25f;
     const float k = size / 512.0f;
     dc->SetTransform(D2D1::Matrix3x2F::Scale(k, k));
     ComPtr<ID2D1SolidColorBrush> sb;
@@ -308,15 +310,15 @@ void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
     ID2D1Factory1* f = c.f.Get();
     const bool small = size <= 32 && !gApp;  // 软件图标不分尺寸：任何大小都是同一个完整造型，只等比缩放
 
-    const float W = small ? 492 : gApp ? 488 : 468;
+    const float W = small ? 492 : gApp ? 502 : 468;
     const float Hh = W / aspect;
     const float L = (512 - W) / 2, R = L + W;
     // 文件图标上移一点，给下面的标签留位置；软件图标没有标签，上下居中
     const float T = small || gApp ? (512 - Hh) / 2 : (480 - Hh) / 2, B = T + Hh;
-    const float rad = small ? 60 : 40;
+    const float rad = small ? 60 : gApp ? W * 0.14f : 40;  // 软件图标圆角同 Flick（宽的 14%）
     const D2D1_ROUNDED_RECT frame = D2D1::RoundedRect(D2D1::RectF(L, T, R, B), rad, rad);
 
-    if (!small)
+    if (!small && !gApp)
         shadow(dc, k, 14, 0, 12, [&] {
             sb->SetColor(rgb(p.shadow, 0.35f));
             dc->FillRoundedRectangle(frame, sb.Get());
