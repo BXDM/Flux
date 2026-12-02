@@ -4,6 +4,7 @@
 #include <string>
 
 #include "app.h"
+#include "register.h"
 #include "trace.h"
 
 namespace {
@@ -18,6 +19,7 @@ std::wstring fullPath(const wchar_t* p) {
 }  // namespace
 
 // Flux.exe [视频文件] [--script "..."]
+// Flux.exe --register / --unregister [--quiet]   视频文件关联（见 register.h）
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     fx::traceInit();
     fx::trace(L"--- start, wWinMain at %.1f ms", fx::msSinceProcessStart());
@@ -25,6 +27,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     std::wstring path, script;
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        if (argc > 1 && (lstrcmpiW(argv[1], L"--register") == 0 || lstrcmpiW(argv[1], L"--unregister") == 0)) {
+            bool reg = lstrcmpiW(argv[1], L"--register") == 0;
+            bool quiet = argc > 2 && lstrcmpiW(argv[2], L"--quiet") == 0;
+            LocalFree(argv);
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            int rc = reg ? fx::registerApp(quiet) : fx::unregisterApp(quiet);
+            CoUninitialize();
+            return rc;
+        }
         for (int i = 1; i < argc; ++i) {
             if (lstrcmpiW(argv[i], L"--script") == 0 && i + 1 < argc) script = argv[++i];
             else if (path.empty()) path = fullPath(argv[i]);

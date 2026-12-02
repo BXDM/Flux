@@ -25,7 +25,12 @@ Windows 上在 Git Bash 里直接编译。FFmpeg 预编译包首次配置时自�
 
 ```bat
 Flux.exe 视频.mp4
+Flux.exe --register      :: 注册视频文件关联（只写当前用户注册表），之后在"默认应用 → 视频播放器"里选 Flux
+Flux.exe --unregister    :: 撤销；加 --quiet 不弹对话框
 ```
+
+关联的扩展名：mp4 m4v mkv mov webm avi wmv flv ts m2ts mts 3gp mpg mpeg ogv。注册写的是 exe 的当前路径，
+exe 挪了位置要重新 `--register`。
 
 | 操作 | 效果 |
 |---|---|

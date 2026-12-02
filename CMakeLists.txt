@@ -15,6 +15,7 @@ add_executable(Flux WIN32
   src/app.cpp
   src/script.cpp
   src/renderer.cpp
+  src/register.cpp
   src/svgicon.cpp
   src/trace.cpp
   src/media/source.cpp
