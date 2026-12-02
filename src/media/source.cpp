@@ -98,19 +98,22 @@ void closeInput(AVFormatContext** fmt) {
     if (custom) freeIo(&pb);
 }
 
-AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, bool probeStreams, std::string* err) {
+AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, bool probeStreams, std::string* err,
+                           bool randomAccess) {
     const double t0 = nowMs();
     const bool net = isNetworkPath(path);
     auto* io = new FileIo;
     io->abort = abort;
     io->h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | (randomAccess ? FILE_FLAG_RANDOM_ACCESS : FILE_FLAG_SEQUENTIAL_SCAN),
+                        nullptr);
     if (io->h == INVALID_HANDLE_VALUE) {
         if (err) *err = averr(AVERROR(ENOENT));
         delete io;
         return nullptr;
     }
-    const int bufSize = net ? (2 << 20) : (256 << 10);
+    // 顺序播放：网络盘一次读 2 MB，往返最少；跳着读（拖动预览只要一个关键帧）：256 KB，免得每次白读 2 MB
+    const int bufSize = net && !randomAccess ? (2 << 20) : (256 << 10);
     auto* buf = static_cast<uint8_t*>(av_malloc(size_t(bufSize)));
     AVIOContext* pb = avio_alloc_context(buf, bufSize, 0, io, ioRead, nullptr, ioSeek);
 

@@ -22,7 +22,9 @@ struct MediaInfo {
 };
 
 // abort 置位后阻塞中的 I/O 立即返回。失败返回空并写 err。用完必须 closeInput（自定义读取层要自己释放）。
-AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, bool probeStreams, std::string* err);
+// randomAccess：跳着读（拖动预览），用小缓冲；否则顺序读（播放），网络盘用大缓冲
+AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, bool probeStreams, std::string* err,
+                           bool randomAccess = false);
 // 从已打开的上下文整理流信息、读关键帧索引
 MediaInfo describe(AVFormatContext* fmt);
 void closeInput(AVFormatContext** fmt);

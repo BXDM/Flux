@@ -50,15 +50,16 @@ bool Scrubber::takeNewer(Req* r) {
 }
 
 void Scrubber::run(std::wstring path) {
-    // 网络盘：开播时不开第二个连接（会和播放管线抢带宽、拖慢首帧），等第一次拖动再打开
+    // 网络盘：开播时不开第二个连接（会和播放管线抢带宽、拖慢首帧）。1.5 秒后在后台打开，
+    // 或者用户更早就拖了，那就立即打开
     if (isNetworkPath(path)) {
         std::unique_lock lk(reqMu_);
-        reqCv_.wait(lk, [&] { return abort_ || req_.gen > 0; });
+        reqCv_.wait_for(lk, std::chrono::milliseconds(1500), [&] { return abort_ || req_.gen > 0; });
         if (abort_) return;
     }
     double t0 = nowMs();
     std::string err;
-    fmt_ = openInput(path, &abort_, false, &err);
+    fmt_ = openInput(path, &abort_, false, &err, true);
     if (!fmt_ || info_.vidx < 0 || unsigned(info_.vidx) >= fmt_->nb_streams) {
         trace(L"scrubber: open failed %hs", err.c_str());
         return;
