@@ -132,6 +132,7 @@ private:
     std::atomic<double> lastMouseMove_{0};  // ms
     std::atomic<double> inputAt_{0};        // 最近一次需要反映到画面的输入（ms）
     std::atomic<bool> scrubShowing_{false}; // 屏上显示拖动帧（拖动中 + 松手后等播放管线出帧）
+    std::atomic<uint64_t> scrubGenFloor_{0}; // 本次拖动第一个请求的序号：更早的预览帧不显示
     std::atomic<int> releaseSerial_{-1};    // 松手时播放管线的 serial；新 serial 的帧出来就切回
     std::atomic<double> releaseAt_{0};
     bool wasPaused_ = false;

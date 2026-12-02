@@ -370,6 +370,7 @@ void App::beginDrag(double frac) {
     dragPos_ = pos;
     lastPrecise_ = true;  // 按下的那一下就要精确帧
     scrub_->request(pos, ScrubMode::Exact);
+    scrubGenFloor_ = scrub_->latestGen();
     {
         std::lock_guard ml(metrics_.mu);
         ++metrics_.scrubRequests;
@@ -842,7 +843,9 @@ void App::renderLoop() {
                     trace(L"release -> first frame at new position: %.1f ms", now - releaseAt_.load());
                 } else if (scrub_) {
                     sr = scrub_->latest();
-                    if (sr.frame) {
+                    // 只显示这次拖动发出的请求解出来的帧：预览解码器手里可能还留着上一次拖动的最后一帧，
+                    // 新位置还没解出来时显示它会闪一下旧位置（这时继续显示当前播放画面）
+                    if (sr.frame && sr.gen >= scrubGenFloor_) {
                         frame = sr.frame;
                         fromScrub = true;
                     }
