@@ -10,6 +10,7 @@
 //   fullscreen           切换全屏
 //   shot:文件.png        下一帧画面存成 PNG
 //   volume:0.3           设音量（0..1）
+//   key:37               模拟按键（虚拟键码，37 ← / 39 →）
 //   quit                 打印统计并退出
 // 脚本在第一帧视频上屏、拖动预览就绪之后才开始。
 #include <algorithm>
@@ -86,6 +87,8 @@ void App::scriptTick() {
         // 走真实的消息处理（悬停判定、控件显示）
         LPARAM lp = MAKELPARAM(int(s.a * clientW_), int(s.b * clientH_));
         SendMessageW(hwnd_, WM_MOUSEMOVE, 0, lp);
+    } else if (s.op == L"key") {
+        SendMessageW(hwnd_, WM_KEYDOWN, WPARAM(s.ms), 0);
     } else if (s.op == L"volume") {
         setVolume(float(s.ms));
     } else if (s.op == L"fullscreen") {

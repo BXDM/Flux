@@ -218,6 +218,22 @@ void App::toggleFullscreen() {
     wakeRender();
 }
 
+void App::seekBy(double delta) {
+    std::lock_guard lk(playerMu_);
+    if (!player_ || !player_->ready() || dragging_) return;
+    const MediaInfo& m = player_->info();
+    if (m.duration <= 0) return;
+    const double now = nowMs();
+    // 连按（上一次 0.8 秒内）：新画面可能还没出来，位置以上一次的目标为准
+    const double base = now - keySeekAt_ < 800 ? keySeekTarget_ : player_->position(now / 1000.0);
+    const double t = std::clamp(base + delta, m.startTime, m.startTime + std::max(0.0, m.duration - 0.1));
+    keySeekAt_ = now;
+    keySeekTarget_ = t;
+    player_->seek(t, true);
+    lastMouseMove_ = now;  // 亮出控制栏，看得到时间
+    noteInput();
+}
+
 void App::togglePlay() {
     std::lock_guard lk(playerMu_);
     if (!player_ || !player_->ready() || dragging_) return;
@@ -567,6 +583,12 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         case 'W':
             if (GetKeyState(VK_CONTROL) < 0) DestroyWindow(hwnd_);
             return 0;
+        case VK_LEFT:
+        case VK_RIGHT: {
+            const double step = GetKeyState(VK_CONTROL) < 0 ? 30.0 : 5.0;
+            seekBy(w == VK_LEFT ? -step : step);
+            return 0;
+        }
         case VK_UP:
         case VK_DOWN:
             lastMouseMove_ = nowMs();  // 顺便亮出控件，看得到音量条

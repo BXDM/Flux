@@ -52,6 +52,9 @@ private:
     void fitWindowToVideo(bool show);
     void toggleFullscreen();
     void togglePlay();
+    // ← / → 后退 / 前进（秒）。连按时在上一次目标上累加，不从旧画面位置重新算
+    void seekBy(double delta);
+    double keySeekAt_ = 0, keySeekTarget_ = 0;  // 界面线程
     void wakeRender() { SetEvent(wakeEv_); }
     void noteInput();
 
