@@ -1,6 +1,7 @@
 // 开发工具（只在 Windows 上运行，不随产物分发）：视频文件类型图标，带格式名标签。
 //   filetype_icons preview <out.png>          审阅图：A 统一蓝 / B 按格式分色，各格式 256 px + 尺寸阶梯
 //   filetype_icons ico <A|B> <outdir>         每种格式一个 ft_<ext>.ico（16–256，PNG 压缩）
+//   filetype_icons app <app.ico> [预览.png]    软件图标：同一个胶片造型（蓝），不挂格式名标签
 //
 // 造型沿用 Flux 现在的视频文件图标（折角文档 + 左下白色圆角标签 + 柔和投影），
 // 借鉴暴风影音：格式名直接写在标签上（5.75 的做法），可按格式分色（5.30 的做法）。
@@ -39,6 +40,8 @@ struct Fmt {
 };
 
 int gHoles = 4;
+// 软件图标模式：同一个胶片造型，不挂格式名标签，底边 4 个孔画全，卡片稍大、上下居中
+bool gApp = false;
 struct Ctx;
 // 标签字体（审阅图里对比几种）
 // 定稿：Arial Black（DirectWrite 里是 Arial 家族的 Black 字重），不描边
@@ -305,10 +308,11 @@ void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
     ID2D1Factory1* f = c.f.Get();
     const bool small = size <= 32;
 
-    const float W = small ? 492 : 468;
+    const float W = small ? 492 : gApp ? 488 : 468;
     const float Hh = W / aspect;
     const float L = (512 - W) / 2, R = L + W;
-    const float T = small ? (512 - Hh) / 2 : (480 - Hh) / 2, B = T + Hh;  // 大图上移一点，给下面的标签留位置
+    // 文件图标上移一点，给下面的标签留位置；软件图标没有标签，上下居中
+    const float T = small || gApp ? (512 - Hh) / 2 : (480 - Hh) / 2, B = T + Hh;
     const float rad = small ? 60 : 40;
     const D2D1_ROUNDED_RECT frame = D2D1::RoundedRect(D2D1::RectF(L, T, R, B), rad, rad);
 
@@ -354,14 +358,16 @@ void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
         for (float cy : {T + band / 2, B - band / 2}) {
             // 底边被格式名标签挡住的孔不画（只露半截看着乱）
             const float tagHalf = (wcslen(fm.label) >= 4 ? 272.0f : 236.0f) / 2 + 2;  // 真被标签盖住才不画
-            if (cy > (T + B) / 2 && x + hw > 256 - tagHalf && x < 256 + tagHalf) continue;
+            if (!gApp && cy > (T + B) / 2 && x + hw > 256 - tagHalf && x < 256 + tagHalf) continue;
             dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, cy - hh / 2, x + hw, cy + hh / 2), 11, 11), sb.Get());
         }
     }
 
     // 画面区正中的播放三角
     sb->SetColor(rgb(0xFFFFFF, 0.96f));
-    playTriangle(dc, f, 262, (T + B) / 2 - 8, std::min(130.0f, (Hh - 2 * band) * 0.5f), 26, sb.Get());
+    playTriangle(dc, f, 262, (T + B) / 2 - (gApp ? 0 : 8), std::min(gApp ? 150.0f : 130.0f, (Hh - 2 * band) * 0.5f), 26,
+                 sb.Get());
+    if (gApp) return;  // 软件图标不挂格式名标签
 
     // 标签：挂在底边正中，一半压在片边上
     const size_t n = wcslen(fm.label);
@@ -618,28 +624,43 @@ int preview(Ctx& c, const wchar_t* out) {
     return ok ? 0 : 1;
 }
 
-int makeIcos(Ctx& c, bool perFormat, const std::wstring& dir) {
+void writeIco(Ctx& c, const std::wstring& path, const Fmt& fm, const Palette& p) {
     const UINT sizes[] = {16, 20, 24, 32, 40, 48, 64, 96, 128, 256};
-    for (const Fmt& fm : kFmts) {
-        std::vector<std::vector<BYTE>> pngs;
-        for (UINT s : sizes) pngs.push_back(pngBytes(c, render(c, fm, perFormat ? fm.pal : kBlue, s).Get()));
-        std::ofstream o((dir + L"\\ft_" + fm.ext + L".ico").c_str(), std::ios::binary);
-        auto u16 = [&](unsigned v) { o.put(char(v & 0xFF)).put(char(v >> 8)); };
-        auto u32 = [&](unsigned v) { u16(v & 0xFFFF); u16(v >> 16); };
-        u16(0);
+    std::vector<std::vector<BYTE>> pngs;
+    for (UINT s : sizes) pngs.push_back(pngBytes(c, render(c, fm, p, s).Get()));
+    std::ofstream o(path.c_str(), std::ios::binary);
+    auto u16 = [&](unsigned v) { o.put(char(v & 0xFF)).put(char(v >> 8)); };
+    auto u32 = [&](unsigned v) { u16(v & 0xFFFF); u16(v >> 16); };
+    u16(0);
+    u16(1);
+    u16(unsigned(pngs.size()));
+    unsigned off = 6 + 16 * unsigned(pngs.size());
+    for (size_t i = 0; i < pngs.size(); ++i) {
+        o.put(char(sizes[i] >= 256 ? 0 : sizes[i])).put(char(sizes[i] >= 256 ? 0 : sizes[i]));
+        o.put(0).put(0);
         u16(1);
-        u16(unsigned(pngs.size()));
-        unsigned off = 6 + 16 * unsigned(pngs.size());
-        for (size_t i = 0; i < pngs.size(); ++i) {
-            o.put(char(sizes[i] >= 256 ? 0 : sizes[i])).put(char(sizes[i] >= 256 ? 0 : sizes[i]));
-            o.put(0).put(0);
-            u16(1);
-            u16(32);
-            u32(unsigned(pngs[i].size()));
-            u32(off);
-            off += unsigned(pngs[i].size());
-        }
-        for (auto& p : pngs) o.write(reinterpret_cast<const char*>(p.data()), std::streamsize(p.size()));
+        u16(32);
+        u32(unsigned(pngs[i].size()));
+        u32(off);
+        off += unsigned(pngs[i].size());
+    }
+    for (auto& png : pngs) o.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+}
+
+// 软件图标：和 MP4 文件图标同一个胶片造型（蓝），不挂标签
+int makeApp(Ctx& c, const std::wstring& ico, const wchar_t* previewPng) {
+    gApp = true;
+    gHoles = 4;
+    writeIco(c, ico, kFmts[0], kBlue);
+    wprintf(L"wrote %ls\n", ico.c_str());
+    if (previewPng) savePng(c, render(c, kFmts[0], kBlue, 256, 1).Get(), previewPng);
+    gApp = false;
+    return 0;
+}
+
+int makeIcos(Ctx& c, bool perFormat, const std::wstring& dir) {
+    for (const Fmt& fm : kFmts) {
+        writeIco(c, dir + L"\\ft_" + fm.ext + L".ico", fm, perFormat ? fm.pal : kBlue);
         wprintf(L"wrote ft_%ls.ico\n", fm.ext);
     }
     return 0;
@@ -661,7 +682,8 @@ int wmain(int argc, wchar_t** argv) {
         std::wstring mode = argc > 1 ? argv[1] : L"";
         if (mode == L"preview" && argc == 3) rc = preview(c, argv[2]);
         else if (mode == L"ico" && argc == 4) rc = makeIcos(c, std::wstring(argv[2]) == L"B", argv[3]);
-        else fwprintf(stderr, L"usage: filetype_icons preview <out.png> | ico <A|B> <outdir>\n");
+        else if (mode == L"app" && argc >= 3) rc = makeApp(c, argv[2], argc > 3 ? argv[3] : nullptr);
+        else fwprintf(stderr, L"usage: filetype_icons preview <out.png> | ico <A|B> <outdir> | app <app.ico> [preview.png]\n");
     }
     CoUninitialize();
     return rc;

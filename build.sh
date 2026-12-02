@@ -19,7 +19,7 @@ case "$mode" in
     fi
     if [ "$mode" = icon ]; then
       cmake --build "$dir" --target make_icon icon_sheet filetype_icons
-      "$dir/make_icon.exe" src/res/app.ico "$dir/icon-preview.png" src/res/app-icon-small.svg src/res/app-icon.svg 48
+      "$dir/filetype_icons.exe" app src/res/app.ico "$dir/app-icon-256.png"  # 软件图标与文件图标同一造型
       mkdir -p src/res/filetypes
       "$dir/filetype_icons.exe" ico B src/res/filetypes
       "$dir/filetype_icons.exe" preview "$dir/filetype-review.png"
