@@ -196,9 +196,32 @@ void App::fitWindowToVideo(bool show) {
     if (show) ShowWindow(hwnd_, SW_SHOWNORMAL);
 }
 
+// 读系统标题栏的按钮尺寸（当前窗口实际的，含 DPI）和标题字体，全屏顶栏照着画
+void App::readCaptionMetrics() {
+    const float k = k_;
+    RECT r{};
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd_, DWMWA_CAPTION_BUTTON_BOUNDS, &r, sizeof r)) && r.bottom > r.top &&
+        r.right - r.left > 0) {
+        captionH_ = float(r.bottom - r.top) / k;
+        captionBtnW_ = float(r.right - r.left) / 3 / k;  // 最小化、最大化、关闭三个按钮
+    }
+    NONCLIENTMETRICSW ncm{};
+    ncm.cbSize = sizeof ncm;
+    if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0, 96)) {
+        std::lock_guard ul(uiMu_);
+        captionFace_ = ncm.lfCaptionFont.lfFaceName;
+        captionFontPx_ = float(std::abs(ncm.lfCaptionFont.lfHeight));
+        if (captionFontPx_ < 8) captionFontPx_ = 12;
+    }
+    captionFontDirty_ = true;
+    trace(L"caption: buttons %.1f x %.1f (logical), font %ls %.0f px", captionBtnW_.load(), captionH_.load(),
+          captionFace_.c_str(), captionFontPx_);
+}
+
 void App::toggleFullscreen() {
     DWORD style = DWORD(GetWindowLongPtrW(hwnd_, GWL_STYLE));
     if (!fullscreen_) {
+        readCaptionMetrics();  // 趁窗口还有系统标题栏，量一下它
         savedPlacement_.length = sizeof savedPlacement_;
         GetWindowPlacement(hwnd_, &savedPlacement_);
         MONITORINFO mi{};
@@ -265,18 +288,18 @@ D2D1_RECT_F App::buttonRect(Btn btn) const {
     const float k = k_, s = std::round(36 * k);
     const float cy = float(clientH_) - std::round(32 * k);
     Bar b = bar();
-    const float l = b.left - std::round(8 * k), r = b.right + std::round(8 * k);  // 图标视觉上对齐进度条两端
-    // 左：播放、时间；右：音量按钮、音量条、全屏
+    const float r = b.right + std::round(8 * k);  // 右边图标视觉上对齐进度条右端
+    // 左：时间；中：播放；右：音量按钮、音量条、全屏
     const float volW = std::round(80 * k) + 2 * std::round(6 * k);  // 音量条连同两侧间距
     float x = 0;
     switch (btn) {
-    case BtnPlay: x = l; break;
+    case BtnPlay: x = std::round((float(clientW_) - s) / 2); break;  // 正中间
     case BtnVolume: x = r - 2 * s - volW; break;
     case BtnFullscreen: x = r - s; break;
     case BtnMinimize:
     case BtnRestore:
-    case BtnClose: {  // 全屏顶栏右上角：最小化、退出全屏、关闭，宽一点好点
-        const float bw = std::round(46 * k), bh = topBarHeight();
+    case BtnClose: {  // 全屏顶栏右上角：最小化、退出全屏、关闭，尺寸同系统标题栏按钮
+        const float bw = std::round(captionBtnW_.load() * k), bh = topBarHeight();
         const float right = float(clientW_) - (btn == BtnClose ? 0 : btn == BtnRestore ? bw : 2 * bw);
         return D2D1::RectF(right - bw, 0, right, bh);
     }
@@ -637,7 +660,8 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
 
 void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
     const float k = k_;
-    if (brush_ && resK_ == k && shadeH_ == float(clientH_)) return;
+    if (brush_ && resK_ == k && shadeH_ == float(clientH_) && !captionFontDirty_) return;
+    captionFontDirty_ = false;
     resK_ = k;
     shadeH_ = float(clientH_);
     if (!brush_) dc->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
@@ -652,7 +676,8 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
         D2D1_GRADIENT_STOP ts[2] = {{0, D2D1::ColorF(0, 0, 0, 0.6f)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
         ComPtr<ID2D1GradientStopCollection> tc;
         dc->CreateGradientStopCollection(ts, 2, &tc);
-        dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 80 * k)),
+        dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0),
+                                                                          D2D1::Point2F(0, topBarHeight() * 1.8f)),
                                       tc.Get(), &topShade_);
     }
     dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, h - 120 * k), D2D1::Point2F(0, h)),
@@ -670,9 +695,15 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
     }
     if (timeFont_) timeFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     titleFont_.Reset();
-    renderer_.dwrite()->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14 * k, L"zh-CN",
-                                         &titleFont_);
+    std::wstring face;
+    float fpx;
+    {
+        std::lock_guard ul(uiMu_);
+        face = captionFace_;
+        fpx = captionFontPx_;
+    }
+    renderer_.dwrite()->CreateTextFormat(face.c_str(), nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                         DWRITE_FONT_STRETCH_NORMAL, fpx * k, L"zh-CN", &titleFont_);
     if (titleFont_) {
         titleFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         titleFont_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -722,14 +753,16 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     // 全屏顶栏（代替系统标题栏）：文件名 + 最小化 / 退出全屏 / 关闭
     if (st.topBar) {
         const float tb = topBarHeight();
-        dc->FillRectangle(D2D1::RectF(0, 0, w, 80 * k), topShade_.Get());
+        dc->FillRectangle(D2D1::RectF(0, 0, w, tb * 1.8f), topShade_.Get());
         for (Btn id : {BtnMinimize, BtnRestore, BtnClose}) {
             D2D1_RECT_F r = buttonRect(id);
             if (hoverBtn_ == id) {  // 关闭悬停变红，和系统标题栏一致
                 brush_->SetColor(id == BtnClose ? D2D1::ColorF(0.91f, 0.07f, 0.14f, 0.95f) : D2D1::ColorF(1, 1, 1, 0.16f));
                 dc->FillRectangle(r, brush_.Get());
             }
-            icon(r, id == BtnMinimize ? icMin_.Get() : id == BtnRestore ? icFullExit_.Get() : icClose_.Get(), 18);
+            // 图标框按顶栏高的 0.6 取：24 网格里的线约 10 逻辑像素，和系统按钮字形一样大
+            icon(r, id == BtnMinimize ? icMin_.Get() : id == BtnRestore ? icFullExit_.Get() : icClose_.Get(),
+                 captionH_.load() * 0.6f);
         }
         std::wstring t;
         {
@@ -739,7 +772,7 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         if (titleFont_ && !t.empty()) {
             brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.92f));
             const float right = buttonRect(BtnMinimize).left - 16 * k;
-            dc->DrawText(t.c_str(), UINT32(t.size()), titleFont_.Get(), D2D1::RectF(16 * k, 0, right, tb), brush_.Get());
+            dc->DrawText(t.c_str(), UINT32(t.size()), titleFont_.Get(), D2D1::RectF(12 * k, 0, right, tb), brush_.Get());
         }
     }
 
@@ -790,10 +823,11 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         const bool hours = st.dur >= 3600;
         text = fmtTime(st.pos, hours) + L" / " + fmtTime(st.dur, hours);
     }
-    D2D1_RECT_F lb = buttonRect(BtnPlay);
+    D2D1_RECT_F pb = buttonRect(BtnPlay);
+    const float tl = bar().left;  // 时间放最左，和进度条左端对齐
     if (timeFont_ && !text.empty())
         dc->DrawText(text.c_str(), UINT32(text.size()), timeFont_.Get(),
-                     D2D1::RectF(lb.right + 10 * k, lb.top, lb.right + 300 * k, lb.bottom), brush_.Get());
+                     D2D1::RectF(tl, pb.top, std::min(pb.left - 8 * k, tl + 300 * k), pb.bottom), brush_.Get());
 }
 
 void App::renderLoop() {

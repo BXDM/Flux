@@ -66,7 +66,13 @@ private:
     // 进度条下面一行：左边 播放 / 暂停、时间；右边 音量按钮 + 音量条、全屏
     // 全屏时顶部另有一条标题栏：文件名，右边 最小化、退出全屏、关闭（代替系统标题栏）
     enum Btn { BtnNone, BtnPlay, BtnVolume, BtnFullscreen, BtnMinimize, BtnRestore, BtnClose };
-    float topBarHeight() const { return std::round(44 * float(k_)); }
+    // 全屏顶栏照抄系统标题栏：按钮高 / 宽、字体都从系统读（进全屏前读一次），默认值是 Win10 的
+    float topBarHeight() const { return std::round(captionH_.load() * float(k_)); }
+    void readCaptionMetrics();
+    std::atomic<float> captionH_{30}, captionBtnW_{46};  // 逻辑像素
+    std::atomic<bool> captionFontDirty_{false};
+    std::wstring captionFace_ = L"Segoe UI";  // 系统标题栏字体（uiMu_）
+    float captionFontPx_ = 12;                // 逻辑像素
     D2D1_RECT_F buttonRect(Btn b) const;
     Btn buttonAt(float x, float y) const;
     void clickButton(Btn b);
