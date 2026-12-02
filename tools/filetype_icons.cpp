@@ -310,9 +310,11 @@ void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
     ID2D1Factory1* f = c.f.Get();
     const bool small = size <= 32 && !gApp;  // 软件图标不分尺寸：任何大小都是同一个完整造型，只等比缩放
 
-    const float W = small ? 492 : gApp ? 502 : 468;
+    // 软件图标在标题栏用的 16 / 20 / 24 px：卡片缩到 84% 靠左，右边留白，和标题文字拉开距离（32 px 起不变）
+    const bool titleSize = gApp && size <= 24;
+    const float W = small ? 492 : gApp ? (titleSize ? 502 * 0.84f : 502) : 468;
     const float Hh = W / aspect;
-    const float L = (512 - W) / 2, R = L + W;
+    const float L = titleSize ? 5 : (512 - W) / 2, R = L + W;
     // 文件图标上移一点，给下面的标签留位置；软件图标没有标签，上下居中
     const float T = small || gApp ? (512 - Hh) / 2 : (480 - Hh) / 2, B = T + Hh;
     const float rad = small ? 60 : gApp ? W * 0.14f : 40;  // 软件图标圆角同 Flick（宽的 14%）
@@ -367,7 +369,7 @@ void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
 
     // 画面区正中的播放三角
     sb->SetColor(rgb(0xFFFFFF, 0.96f));
-    playTriangle(dc, f, 262, (T + B) / 2 - (gApp ? 0 : 8), std::min(gApp ? 150.0f : 130.0f, (Hh - 2 * band) * 0.5f), 26,
+    playTriangle(dc, f, (L + R) / 2 + 6, (T + B) / 2 - (gApp ? 0 : 8), std::min(gApp ? 150.0f : 130.0f, (Hh - 2 * band) * 0.5f), 26,
                  sb.Get());
     if (gApp) return;  // 软件图标不挂格式名标签
 
