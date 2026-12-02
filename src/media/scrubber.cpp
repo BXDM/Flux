@@ -36,6 +36,17 @@ void Scrubber::request(double sec, ScrubMode mode) {
     reqCv_.notify_all();
 }
 
+void Scrubber::cancel() {
+    {
+        std::lock_guard lk(reqMu_);
+        Req r = req_;
+        r.gen = ++gen_;
+        r.cancel = true;
+        req_ = r;
+    }
+    reqCv_.notify_all();
+}
+
 void Scrubber::resetShown() {
     resetShown_ = true;
     dragOver_ = true;
@@ -190,6 +201,7 @@ void Scrubber::cacheKey(int64_t key, const VFramePtr& f) {
 }
 
 void Scrubber::handle(Req& r) {
+    if (r.cancel) return;
     const AVRational tb = info_.vtb;
     int64_t target = secToTs(r.sec, tb);
     auto probe = [](int64_t key, void* ctx) { return static_cast<Scrubber*>(ctx)->cache_.contains(key); };
@@ -233,14 +245,13 @@ void Scrubber::handle(Req& r) {
     }
     skipBefore_ = target - twoFrames;
     int decoded = 0;
-    double lastShow = nowMs();
     for (;;) {
         if (abort_) return;
         Req nr = r;
         if (takeNewer(&nr)) {
             int64_t nt = secToTs(nr.sec, tb);
             const bool sameGop = info_.keys.empty() ? false : info_.keys.floor(nt) == pos_.key;
-            if (nr.mode != ScrubMode::Fast && sameGop && (pos_.last == KeyIndex::kNone || pos_.last <= nt)) {
+            if (!nr.cancel && nr.mode != ScrubMode::Fast && sameGop && (pos_.last == KeyIndex::kNone || pos_.last <= nt)) {
                 r = nr;  // 新目标还在同一 GOP 前方：接着解，不重新 seek
                 target = nt;
                 skipBefore_ = target - twoFrames;
@@ -274,12 +285,8 @@ void Scrubber::handle(Req& r) {
             publish(f, r, Kind::Precise, decoded);
             return;
         }
+        // 中途解出的帧不贴出来：长 GOP 里一帧帧往前贴，看起来就像在快进。屏上保持关键帧，解到目标一次跳过去
         prev = f;
-        // 长 GOP 解得久：每 50ms 先把解到的帧贴出来，画面不僵住
-        if (nowMs() - lastShow > 50) {
-            publish(prev, r, Kind::Intermediate, decoded);
-            lastShow = nowMs();
-        }
     }
 }
 

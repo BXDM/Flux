@@ -441,6 +441,7 @@ void App::endDrag() {
     releaseAt_ = nowMs();
     // 精确 seek；seek 生效后再恢复拖动前的播放 / 暂停状态
     player_->seek(dragPos_, true, wasPaused_ ? 1 : 0);
+    if (scrub_) scrub_->cancel();
     noteInput();
 }
 

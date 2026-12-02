@@ -44,6 +44,8 @@ public:
 
     // 目标时间（秒，流时间）与精度档位（见 core/scrub_policy.h）
     void request(double sec, ScrubMode mode);
+    // 松手：立即停掉还在进行的精确解码，把硬件解码器让给播放管线（4K 下两边同时解会让播放起步丢帧）
+    void cancel();
     uint64_t latestGen() const { return gen_; }
     Result latest() const {
         std::lock_guard lk(outMu_);
@@ -61,6 +63,7 @@ private:
         ScrubMode mode = ScrubMode::Fast;
         uint64_t gen = 0;
         double at = 0;
+        bool cancel = false;  // 放弃手头的解码（松手时），不产出画面
     };
     void run(std::wstring path);
     bool takeNewer(Req* r);  // 有比 r 新的请求就取出并返回 true

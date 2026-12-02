@@ -17,8 +17,8 @@ class AudioOut {
 public:
     ~AudioOut() { close(); }
     // 同步初始化设备（拿到混音格式后返回），失败返回 false（没有声卡等）——调用方按无音轨处理
-    // canStart：开播（及每次 seek 后重新开播）前的闸门——有视频时等视频第一帧上屏再出声，
-    // 免得音频先走、视频追不上而丢帧
+    // canStart：开播（及每次 seek 后重新开播）前的闸门——有视频时等视频时钟起步（第一帧上屏、
+    // 预缓冲够了）再出声，免得音频先走、视频追不上而丢帧
     bool open(AudioRing* ring, Clock* clock, double (*nowSec)(), std::function<bool()> canStart);
     void close();
     void setPaused(bool p);

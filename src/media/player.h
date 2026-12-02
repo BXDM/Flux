@@ -105,6 +105,11 @@ private:
     std::atomic<int> videoDrainedSerial_{-1};  // 视频解码器排空（流结束）时的 serial
 
     std::atomic<bool> paused_{false}, ended_{false};
+    // 开播 / seek 后时钟是否已起步（预缓冲够了）。音频等它再出声
+    std::atomic<bool> started_{false};
+    double primedAt_ = 0;  // 渲染线程：当前 serial 第一帧上屏的时刻
+    double lastPickAt_ = 0;  // 渲染线程：上一次 pick 的时刻（判断 GPU 是否跟上）
+    int goodPicks_ = 0;
 
     // 渲染线程私有
     mutable std::mutex curMu_;

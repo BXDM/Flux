@@ -72,7 +72,7 @@ void Player::load(std::wstring path) {
         if (avcodec_parameters_to_context(adec_, par) < 0) return false;
         adec_->pkt_timebase = info_.atb;
         if (avcodec_open2(adec_, codec, nullptr) < 0) return false;
-        if (!aout_.open(&ring_, &clock_, secondsNow, [this] { return info_.vidx < 0 || hasCurrentFrame(); }))
+        if (!aout_.open(&ring_, &clock_, secondsNow, [this] { return info_.vidx < 0 || started_.load(); }))
             return false;
         ring_.configure(aout_.rate(), aout_.channels());
         aout_.setPaused(paused_);
@@ -132,6 +132,7 @@ void Player::demuxLoop() {
                 fq_.setSerial(s);
                 ring_.setSerial(s);
                 clock_.invalidate();
+                started_ = false;
                 if (haveAudio_) aout_.flush();
                 eof_ = false;
                 ended_ = false;
@@ -339,8 +340,21 @@ VFramePtr Player::pick(double now, double vsync, bool* changed) {
             cur_ = q.front();
             pop.pop();
             *changed = true;
-            if (!clock_.valid()) clock_.set(cur_->pts, now);
+            clock_.set(cur_->pts, now);
+            primedAt_ = now;
             return q.empty();
+        }
+        // 预缓冲：第一帧已经上屏，但时钟先停在这一帧，等队列里攒够帧再起步。否则解码还没跟上
+        // （4K、长 GOP 刚 seek 完），后面的帧一来就晚、被连着丢掉，看起来像快进一下才正常
+        if (!started_) {
+            // 还要等 GPU 跟上：精确 seek 时上百帧的解码任务已经提交给 GPU，CPU 这边拿到帧不等于 GPU 做完了；
+            // GPU 积压时渲染线程的 Present 会卡住几十到上百毫秒。连续 3 次按正常节奏取帧，才算追上
+            goodPicks_ = now - lastPickAt_ < vsync * 1.6 ? goodPicks_ + 1 : 0;
+            lastPickAt_ = now;
+            const bool enough = (q.size() >= 2 && goodPicks_ >= 3) || videoDrainedSerial_ == s || now - primedAt_ > 0.5;
+            clock_.set(cur_->pts, now);  // 没起步前时钟钉在当前帧
+            if (!enough) return false;
+            started_ = true;  // 音频闸门同时放开，音画一起走
         }
         double t = clock_.get(now);
         if (std::isnan(t)) return false;
