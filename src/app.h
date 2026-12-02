@@ -60,11 +60,22 @@ private:
         float left, right, y, hitTop, hitBottom;
     };
     Bar bar() const;
-    // 进度条下面一行的按钮：左边播放 / 暂停，右边全屏
-    enum Btn { BtnNone, BtnPlay, BtnFullscreen };
+    // 进度条下面一行：左边 播放 / 暂停、音量按钮 + 音量条、时间；右边 链接、全屏
+    enum Btn { BtnNone, BtnPlay, BtnVolume, BtnLink, BtnFullscreen };
     D2D1_RECT_F buttonRect(Btn b) const;
     Btn buttonAt(float x, float y) const;
     void clickButton(Btn b);
+    D2D1_RECT_F volTrack() const;  // 音量条的轨道
+    bool volHit(float x, float y) const;
+    float volFromX(float x) const;
+
+    // 音量（0..1，界面线程改；按平方映射成增益，听感更均匀）。记在 HKCU\Software\Flux\Settings
+    void setVolume(float v);
+    void toggleMute();
+    void applyVolume();  // 调用方不能持有 playerMu_
+    void loadSettings();
+    void saveSettings();
+    void openLink();     // 弹出链接输入框
     double fracToSec(double frac) const;
 
     // 拖动（鼠标和脚本共用）
@@ -75,7 +86,12 @@ private:
 
     // 渲染线程
     void renderLoop();
-    void drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool paused, bool controls);
+    struct OverlayState {
+        double pos = 0, dur = 0, ahead = 0;  // ahead：已缓存、还没播的秒数（网络流）
+        bool paused = true, controls = false, live = false;
+    };
+    void drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st);
+    void drawMessage(ID2D1DeviceContext* dc, const std::wstring& text);
     void ensureOverlayResources(ID2D1DeviceContext* dc);
 
     // 脚本模式（script.cpp）
@@ -105,6 +121,9 @@ private:
     std::atomic<float> k_{1};
     std::atomic<bool> hoverBar_{false}, dragging_{false};
     std::atomic<int> hoverBtn_{BtnNone};
+    std::atomic<bool> hoverVol_{false}, volDragging_{false};
+    std::atomic<float> volume_{1.0f};
+    std::atomic<bool> muted_{false};
     std::atomic<double> dragPos_{0};
     std::atomic<double> lastMouseMove_{0};  // ms
     std::atomic<double> inputAt_{0};        // 最近一次需要反映到画面的输入（ms）
@@ -126,6 +145,7 @@ private:
     ComPtr<ID2D1LinearGradientBrush> shade_;
     ComPtr<IDWriteTextFormat> timeFont_, msgFont_;
     ComPtr<ID2D1SvgDocument> icPlay_, icPause_, icFull_, icFullExit_;  // 界面图标（白色）
+    ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_, icLink_;
     float resK_ = 0;
     float shadeH_ = 0;
 

@@ -26,5 +26,9 @@ AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, b
 // 从已打开的上下文整理流信息、读关键帧索引
 MediaInfo describe(AVFormatContext* fmt);
 std::string toUtf8(const std::wstring& s);
+// 是不是网络地址（http / https / rtmp / rtsp / … 带 "://" 且不是 file://）
+bool isNetworkUrl(const std::wstring& s);
+// FFmpeg 自己的日志：开了 FLUX_TRACE 时把警告和错误转进打点日志（网络问题好查），否则全部静默
+void initFfmpegLog();
 
 }  // namespace fx

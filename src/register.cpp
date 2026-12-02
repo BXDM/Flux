@@ -107,7 +107,7 @@ int unregisterApp(bool quiet) {
         RegDeleteTreeW(cu, (classes + pid).c_str());
         RegDeleteKeyValueW(cu, (classes + e.ext + L"\\OpenWithProgids").c_str(), pid.c_str());
     }
-    RegDeleteTreeW(cu, L"Software\\Flux");
+    RegDeleteTreeW(cu, L"Software\\Flux\\Capabilities");  // Settings（音量等）留着
     RegDeleteKeyValueW(cu, L"Software\\RegisteredApplications", kAppName);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     if (!quiet) MessageBoxW(nullptr, L"已撤销 Flux 的文件关联注册。", kAppName, MB_ICONINFORMATION);

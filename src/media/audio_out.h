@@ -23,6 +23,8 @@ public:
     void close();
     void setPaused(bool p);
     void flush();  // seek 后清掉设备缓冲里的旧声音
+    // 线性增益 0..1（软件音量：不动系统音量混合器），任何线程可调
+    void setGain(float g) { gain_ = g; }
     int rate() const { return rate_; }
     int channels() const { return ch_; }
 
@@ -35,6 +37,8 @@ private:
     bool ready_ = false, ok_ = false;
     HANDLE wake_ = nullptr;  // 命令事件（暂停 / 冲刷 / 退出）
     std::atomic<bool> quit_{false}, paused_{true}, flush_{false};
+    std::atomic<float> gain_{1.0f};
+    float curGain_ = 1.0f;  // 实际增益，向 gain_ 平滑过渡，免得调音量时爆音
     AudioRing* ring_ = nullptr;
     Clock* clock_ = nullptr;
     double (*now_)() = nullptr;

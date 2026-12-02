@@ -9,6 +9,10 @@
 //   move:x,y             鼠标移到窗口内比例位置 (x, y)（显示控件 / 悬停效果）
 //   fullscreen           切换全屏
 //   shot:文件.png        下一帧画面存成 PNG
+//   volume:0.3           设音量（0..1）
+//   link                 打开链接输入框（不预填剪贴板）
+//   type:文字            往链接输入框里输入文字；enter 回车提交
+//   shot-link:文件.png   把链接输入框存成 PNG
 //   quit                 打印统计并退出
 // 脚本在第一帧视频上屏、拖动预览就绪之后才开始。
 #include <algorithm>
@@ -20,6 +24,7 @@
 #include <psapi.h>
 
 #include "trace.h"
+#include "urlinput.h"
 
 namespace fx {
 
@@ -42,7 +47,7 @@ void App::startScript(const std::wstring& text) {
                 swscanf(arg.c_str(), L"%lf-%lf,%lf", &s.a, &s.b, &s.ms);
             } else if (s.op == L"move") {
                 swscanf(arg.c_str(), L"%lf,%lf", &s.a, &s.b);
-            } else if (s.op == L"shot") {
+            } else if (s.op == L"shot" || s.op == L"shot-link" || s.op == L"type") {
                 s.text = arg;
             } else {
                 s.ms = _wtof(arg.c_str());
@@ -85,6 +90,19 @@ void App::scriptTick() {
         // 走真实的消息处理（悬停判定、控件显示）
         LPARAM lp = MAKELPARAM(int(s.a * clientW_), int(s.b * clientH_));
         SendMessageW(hwnd_, WM_MOUSEMOVE, 0, lp);
+    } else if (s.op == L"volume") {
+        setVolume(float(s.ms));
+    } else if (s.op == L"link") {
+        openLink();
+    } else if (s.op == L"type") {
+        if (HWND in = FindWindowW(L"FluxUrlInput", nullptr))
+            if (HWND ed = FindWindowExW(in, nullptr, L"EDIT", nullptr)) SetWindowTextW(ed, s.text.c_str());
+    } else if (s.op == L"enter") {  // 在链接输入框里按回车
+        if (HWND in = FindWindowW(L"FluxUrlInput", nullptr))
+            if (HWND ed = FindWindowExW(in, nullptr, L"EDIT", nullptr)) SendMessageW(ed, WM_KEYDOWN, VK_RETURN, 0);
+    } else if (s.op == L"shot-link") {
+        bool ok = saveUrlInputShot(s.text);
+        trace(L"shot-link %ls: %ls", s.text.c_str(), ok ? L"ok" : L"FAILED");
     } else if (s.op == L"fullscreen") {
         toggleFullscreen();
     } else if (s.op == L"shot") {

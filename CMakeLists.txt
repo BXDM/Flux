@@ -18,6 +18,7 @@ add_executable(Flux WIN32
   src/register.cpp
   src/svgicon.cpp
   src/trace.cpp
+  src/urlinput.cpp
   src/media/source.cpp
   src/media/vdecoder.cpp
   src/media/audio_out.cpp

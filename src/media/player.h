@@ -46,6 +46,12 @@ public:
     const AVCodecParameters* videoPar() const { return info_.vidx >= 0 ? fmt_->streams[info_.vidx]->codecpar : nullptr; }
 
     void setPaused(bool p);
+    void setVolume(float linear) { aout_.setGain(linear); }
+    bool network() const { return network_; }
+    bool live() const { return network_ && infoReady_ && info_.duration <= 0; }
+    bool buffering() const { return buffering_; }
+    // 已经下载、还没播的时长（秒）：网络流进度条上画“已缓存”用
+    double bufferedAhead() const;
     bool paused() const { return paused_; }
     bool ended() const { return ended_; }
     // exact：精确到目标帧（从关键帧解码丢弃前面的帧）；否则落到目标前的关键帧。
@@ -104,6 +110,8 @@ private:
     std::atomic<int> videoDrainedSerial_{-1};  // 视频解码器排空（流结束）时的 serial
 
     std::atomic<bool> paused_{false}, ended_{false};
+    bool network_ = false;
+    std::atomic<bool> buffering_{false};  // 网络流断粮：时钟暂停，攒够再播
 
     // 渲染线程私有
     mutable std::mutex curMu_;

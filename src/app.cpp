@@ -12,6 +12,7 @@
 #include "res/resource.h"
 #include "svgicon.h"
 #include "trace.h"
+#include "urlinput.h"
 
 namespace fx {
 
@@ -66,6 +67,7 @@ App::~App() {
 int App::run(HINSTANCE inst, const std::wstring& path, const std::wstring& script) {
     inst_ = inst;
     renderer_.prepareAsync();  // 后台建 D3D 设备
+    loadSettings();
     // 播放器不需要文字输入：关掉本线程的输入法。否则窗口第一次激活时要加载输入法框架，
     // ShowWindow 会多卡几十毫秒（也免得中文输入法吞掉空格等快捷键）
     ImmDisableIME(0);
@@ -136,20 +138,28 @@ void App::openFile(const std::wstring& path) {
             wakeRender();
         };
         player_ = std::make_unique<Player>(&gpu_, renderer_.preparedEvent(), std::move(cb));
+        player_->setVolume(muted_ ? 0.0f : volume_ * volume_);
         player_->open(path, false);
     }
     scrubShowing_ = false;
     dragging_ = false;
     firstFrameShown_ = false;
-    const wchar_t* name = wcsrchr(path.c_str(), L'\\');
-    SetWindowTextW(hwnd_, (std::wstring(name ? name + 1 : path.c_str()) + L" - Flux").c_str());
+    std::wstring name = path;
+    if (isNetworkUrl(path)) {  // 链接：取最后一段（去掉 ? 后的参数），取不到就显示整个链接
+        std::wstring p = path.substr(0, path.find_first_of(L"?#"));
+        size_t s = p.find_last_of(L'/');
+        if (s != std::wstring::npos && s + 1 < p.size() && p.find(L"://") + 2 < s) name = p.substr(s + 1);
+    } else if (size_t s = path.find_last_of(L'\\'); s != std::wstring::npos) {
+        name = path.substr(s + 1);
+    }
+    SetWindowTextW(hwnd_, (name + L" - Flux").c_str());
     trace(L"openFile %ls (%.1f ms to start)", path.c_str(), nowMs() - t0);
     wakeRender();
 }
 
 void App::onPlayerReady() {
     std::lock_guard lk(playerMu_);
-    if (!player_ || !player_->ready() || scrub_) return;
+    if (!player_ || !player_->ready() || scrub_ || player_->live()) return;
     if (const AVCodecParameters* par = player_->videoPar()) {
         scrub_ = std::make_unique<Scrubber>(&gpu_, [this] { wakeRender(); });
         scrub_->start(path_, par, player_->info());
@@ -226,27 +236,36 @@ void App::noteInput() {
 // ---------------------------------------------------------------------------
 // 进度条与拖动
 
+// 进度条在底边上方 64px，按钮行中线在底边上方 32px（离边缘留出余量，手不会滑出窗口）
 App::Bar App::bar() const {
     const float k = k_, w = float(clientW_), h = float(clientH_);
     Bar b;
-    b.left = std::round(16 * k);
-    b.right = w - std::round(16 * k);
-    b.y = h - std::round(56 * k);
-    b.hitTop = b.y - 14 * k;
-    b.hitBottom = b.y + 10 * k;
+    b.left = std::round(20 * k);
+    b.right = w - std::round(20 * k);
+    b.y = h - std::round(64 * k);
+    b.hitTop = b.y - 12 * k;  // 进度条只有 4px 粗，点击区域上下各放宽 12px
+    b.hitBottom = b.y + 12 * k;
     return b;
 }
 
 D2D1_RECT_F App::buttonRect(Btn btn) const {
-    const float k = k_, s = std::round(32 * k);
-    const float cy = float(clientH_) - std::round(24 * k);
+    const float k = k_, s = std::round(36 * k), gap = std::round(2 * k);
+    const float cy = float(clientH_) - std::round(32 * k);
     Bar b = bar();
-    float x = btn == BtnPlay ? b.left - std::round(6 * k) : b.right + std::round(6 * k) - s;
+    const float l = b.left - std::round(8 * k), r = b.right + std::round(8 * k);  // 图标视觉上对齐进度条两端
+    float x = 0;
+    switch (btn) {
+    case BtnPlay: x = l; break;
+    case BtnVolume: x = l + s + gap; break;
+    case BtnLink: x = r - 2 * s - gap; break;
+    case BtnFullscreen: x = r - s; break;
+    default: return D2D1::RectF(0, 0, 0, 0);
+    }
     return D2D1::RectF(x, cy - s / 2, x + s, cy + s / 2);
 }
 
 App::Btn App::buttonAt(float x, float y) const {
-    for (Btn b : {BtnPlay, BtnFullscreen}) {
+    for (Btn b : {BtnPlay, BtnVolume, BtnLink, BtnFullscreen}) {
         D2D1_RECT_F r = buttonRect(b);
         if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b;
     }
@@ -254,8 +273,84 @@ App::Btn App::buttonAt(float x, float y) const {
 }
 
 void App::clickButton(Btn b) {
-    if (b == BtnPlay) togglePlay();
-    else if (b == BtnFullscreen) toggleFullscreen();
+    switch (b) {
+    case BtnPlay: togglePlay(); break;
+    case BtnVolume: toggleMute(); break;
+    case BtnLink: openLink(); break;
+    case BtnFullscreen: toggleFullscreen(); break;
+    default: break;
+    }
+}
+
+D2D1_RECT_F App::volTrack() const {
+    const float k = k_;
+    D2D1_RECT_F r = buttonRect(BtnVolume);
+    const float cy = (r.top + r.bottom) / 2, x0 = r.right + std::round(4 * k);
+    return D2D1::RectF(x0, cy - 2 * k, x0 + std::round(80 * k), cy + 2 * k);
+}
+
+bool App::volHit(float x, float y) const {
+    const float k = k_;
+    D2D1_RECT_F t = volTrack();
+    const float cy = (t.top + t.bottom) / 2;
+    return x >= t.left - 6 * k && x <= t.right + 6 * k && y >= cy - 14 * k && y <= cy + 14 * k;
+}
+
+float App::volFromX(float x) const {
+    D2D1_RECT_F t = volTrack();
+    return std::clamp((x - t.left) / std::max(1.f, t.right - t.left), 0.f, 1.f);
+}
+
+// ---------------------------------------------------------------------------
+// 音量、设置、链接
+
+void App::applyVolume() {
+    std::lock_guard lk(playerMu_);
+    if (player_) player_->setVolume(muted_ ? 0.0f : volume_ * volume_);
+}
+
+void App::setVolume(float v) {
+    volume_ = std::clamp(v, 0.0f, 1.0f);
+    muted_ = false;
+    applyVolume();
+    noteInput();
+}
+
+void App::toggleMute() {
+    muted_ = !muted_;
+    if (!muted_ && volume_ < 0.01f) volume_ = 0.5f;  // 音量拉到 0 再点：恢复到一半
+    applyVolume();
+    noteInput();
+}
+
+static const wchar_t kSettingsKey[] = L"Software\\Flux\\Settings";
+
+void App::loadSettings() {
+    DWORD v = 0, sz = sizeof v;
+    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Volume", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
+        volume_ = std::min<DWORD>(v, 100) / 100.0f;
+    sz = sizeof v;
+    if (RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Muted", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
+        muted_ = v != 0;
+}
+
+void App::saveSettings() {
+    DWORD v = DWORD(std::lround(volume_ * 100)), m = muted_ ? 1 : 0;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"Volume", REG_DWORD, &v, sizeof v);
+    RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"Muted", REG_DWORD, &m, sizeof m);
+}
+
+void App::openLink() {
+    showUrlInput(
+        hwnd_, k_,
+        [this](const std::wstring& text) {
+            std::wstring s = text;
+            if (s.size() >= 2 && s.front() == L'"' && s.back() == L'"') s = s.substr(1, s.size() - 2);  // 带引号的路径
+            userSized_ = false;
+            openFile(s);
+        },
+        !scriptMode_);
+    noteInput();
 }
 
 double App::fracToSec(double frac) const {
@@ -387,12 +482,18 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             dragTo((x - b.left) / std::max(1.f, b.right - b.left));
             return 0;
         }
+        if (volDragging_) {
+            setVolume(volFromX(x));
+            return 0;
+        }
         Bar b = bar();
         bool hover = y >= b.hitTop && y <= b.hitBottom && x >= b.left - 8 && x <= b.right + 8;
         int btn = buttonAt(x, y);
-        if (hover != hoverBar_ || btn != hoverBtn_) {
+        bool hv = volHit(x, y);
+        if (hover != hoverBar_ || btn != hoverBtn_ || hv != hoverVol_) {
             hoverBar_ = hover;
             hoverBtn_ = btn;
+            hoverVol_ = hv;
             noteInput();
         } else {
             wakeRender();  // 控件可能要重新显示
@@ -405,9 +506,10 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (hoverBar_ || hoverBtn_ != BtnNone) {
+        if (hoverBar_ || hoverBtn_ != BtnNone || hoverVol_) {
             hoverBar_ = false;
             hoverBtn_ = BtnNone;
+            hoverVol_ = false;
             noteInput();
         }
         return 0;
@@ -417,20 +519,37 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             clickButton(btn);
             return 0;
         }
+        if (volHit(x, y)) {
+            volDragging_ = true;
+            SetCapture(hwnd_);
+            setVolume(volFromX(x));
+            return 0;
+        }
         Bar b = bar();
         if (y >= b.hitTop && y <= b.hitBottom && x >= b.left - 8 && x <= b.right + 8)
             beginDrag((x - b.left) / std::max(1.f, b.right - b.left));
         return 0;
     }
     case WM_LBUTTONUP:
+        if (volDragging_) {
+            volDragging_ = false;
+            if (GetCapture() == hwnd_) ReleaseCapture();
+            noteInput();
+        }
         endDrag();
         return 0;
     case WM_CAPTURECHANGED:
+        volDragging_ = false;
         if (dragging_ && reinterpret_cast<HWND>(l) != hwnd_) endDrag();
+        return 0;
+    case WM_MOUSEWHEEL:  // 滚轮调音量，一格 5%
+        lastMouseMove_ = nowMs();
+        setVolume((muted_ ? 0.0f : volume_.load()) + 0.05f * float(GET_WHEEL_DELTA_WPARAM(w)) / WHEEL_DELTA);
         return 0;
     case WM_LBUTTONDBLCLK: {
         float x = float(GET_X_LPARAM(l)), y = float(GET_Y_LPARAM(l));
         if (Btn btn = buttonAt(x, y)) clickButton(btn);  // 快速点两下按钮 = 点两次，不算双击画面
+        else if (volHit(x, y)) setVolume(volFromX(x));
         else if (y < bar().hitTop) toggleFullscreen();
         return 0;
     }
@@ -448,6 +567,19 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         case 'W':
             if (GetKeyState(VK_CONTROL) < 0) DestroyWindow(hwnd_);
+            return 0;
+        case VK_UP:
+        case VK_DOWN:
+            lastMouseMove_ = nowMs();  // 顺便亮出控件，看得到音量条
+            setVolume((muted_ ? 0.0f : volume_.load()) + (w == VK_UP ? 0.05f : -0.05f));
+            return 0;
+        case 'M':
+            lastMouseMove_ = nowMs();
+            toggleMute();
+            return 0;
+        case 'L':
+        case 'U':
+            if (GetKeyState(VK_CONTROL) < 0) openLink();  // Ctrl+L / Ctrl+U 打开链接
             return 0;
         }
         break;
@@ -475,6 +607,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         wakeRender();
         return 0;
     case WM_DESTROY:
+        saveSettings();
         PostQuitMessage(0);
         return 0;
     }
@@ -496,7 +629,7 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
     dc->CreateGradientStopCollection(stops, 2, &coll);
     const float h = float(clientH_);
     shade_.Reset();
-    dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, h - 96 * k), D2D1::Point2F(0, h)),
+    dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, h - 120 * k), D2D1::Point2F(0, h)),
                                   coll.Get(), &shade_);
     timeFont_.Reset();
     msgFont_.Reset();
@@ -517,29 +650,49 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
             icPause_ = loadSvg(dc5.Get(), resourceText(IDR_UI_PAUSE), "#FFFFFF");
             icFull_ = loadSvg(dc5.Get(), resourceText(IDR_UI_FULLSCREEN), "#FFFFFF");
             icFullExit_ = loadSvg(dc5.Get(), resourceText(IDR_UI_FULLSCREEN_EXIT), "#FFFFFF");
+            icVolHigh_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_HIGH), "#FFFFFF");
+            icVolLow_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_LOW), "#FFFFFF");
+            icVolMute_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_MUTE), "#FFFFFF");
+            icLink_ = loadSvg(dc5.Get(), resourceText(IDR_UI_LINK), "#FFFFFF");
         }
     }
 }
 
-void App::drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool paused, bool controls) {
+void App::drawMessage(ID2D1DeviceContext* dc, const std::wstring& text) {
+    if (!msgFont_ || text.empty()) return;
+    const float k = k_, w = float(clientW_), h = float(clientH_);
+    const float bw = std::min(w - 40 * k, std::max(160 * k, float(text.size()) * 15 * k + 56 * k)), bh = 44 * k;
+    D2D1_RECT_F r = D2D1::RectF((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2);
+    brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.55f));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(r, 7 * k, 7 * k), brush_.Get());
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.9f));
+    dc->DrawText(text.c_str(), UINT32(text.size()), msgFont_.Get(), r, brush_.Get());
+}
+
+void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     ensureOverlayResources(dc);
     const float k = k_, w = float(clientW_), h = float(clientH_);
-    if (!controls || dur <= 0) return;
-    dc->FillRectangle(D2D1::RectF(0, h - 96 * k, w, h), shade_.Get());
-    Bar b = bar();
-    const bool active = hoverBar_ || dragging_;
-    const float th = (active ? 6 : 4) * k;
-    const float frac = float(std::clamp(pos / dur, 0.0, 1.0));
-    const float px = b.left + (b.right - b.left) * frac;
-    const float r = th / 2;
-    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));
-    dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - th / 2, b.right, b.y + th / 2), r, r),
-                             brush_.Get());
-    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.95f));
-    if (px > b.left)
-        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - th / 2, px, b.y + th / 2), r, r),
-                                 brush_.Get());
-    if (active) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(px, b.y), 7 * k, 7 * k), brush_.Get());
+    if (!st.controls) return;
+    dc->FillRectangle(D2D1::RectF(0, h - 120 * k, w, h), shade_.Get());
+
+    // 进度条：粗细固定 4px，悬停不变；拖动中显示一个小圆点标出位置
+    if (st.dur > 0) {
+        Bar b = bar();
+        const float th = 4 * k, r = th / 2, span = b.right - b.left;
+        const float px = b.left + span * float(std::clamp(st.pos / st.dur, 0.0, 1.0));
+        brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));
+        dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - r, b.right, b.y + r), r, r), brush_.Get());
+        if (st.ahead > 0.05) {  // 网络流已缓存的部分
+            float bx = b.left + span * float(std::clamp((st.pos + st.ahead) / st.dur, 0.0, 1.0));
+            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.5f));
+            if (bx > px)
+                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - r, bx, b.y + r), r, r), brush_.Get());
+        }
+        brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.95f));
+        if (px > b.left)
+            dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - r, px, b.y + r), r, r), brush_.Get());
+        if (dragging_) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(px, b.y), 6 * k, 6 * k), brush_.Get());
+    }
 
     // 按钮：悬停时垫一块 7px 圆角的浅色底（与 Flick / Folio 同一圆角）
     ComPtr<ID2D1DeviceContext5> dc5;
@@ -554,16 +707,33 @@ void App::drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool pause
         const float x = std::round(cx - is / 2), y = std::round(cy - is / 2);
         if (dc5 && icon) drawSvg(dc5.Get(), icon, D2D1::RectF(x, y, x + is, y + is));
     };
-    button(BtnPlay, paused ? icPlay_.Get() : icPause_.Get());
+    const float vol = muted_ ? 0.0f : volume_.load();
+    button(BtnPlay, st.paused ? icPlay_.Get() : icPause_.Get());
+    button(BtnVolume, vol <= 0.001f ? icVolMute_.Get() : vol < 0.5f ? icVolLow_.Get() : icVolHigh_.Get());
+    button(BtnLink, icLink_.Get());
     button(BtnFullscreen, fullscreen_ ? icFullExit_.Get() : icFull_.Get());
 
-    const bool hours = dur >= 3600;
-    std::wstring t = fmtTime(pos, hours) + L" / " + fmtTime(dur, hours);
-    D2D1_RECT_F pr = buttonRect(BtnPlay);
+    // 音量条：和进度条同样 4px，圆点常显（不随悬停变化）
+    D2D1_RECT_F t = volTrack();
+    const float vr = (t.bottom - t.top) / 2, vx = t.left + (t.right - t.left) * vol, vcy = (t.top + t.bottom) / 2;
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));
+    dc->FillRoundedRectangle(D2D1::RoundedRect(t, vr, vr), brush_.Get());
     brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.95f));
-    if (timeFont_)
-        dc->DrawText(t.c_str(), UINT32(t.size()), timeFont_.Get(),
-                     D2D1::RectF(pr.right + 8 * k, pr.top, pr.right + 300 * k, pr.bottom), brush_.Get());
+    if (vx > t.left) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(t.left, t.top, vx, t.bottom), vr, vr), brush_.Get());
+    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(vx, vcy), 5 * k, 5 * k), brush_.Get());
+
+    // 时间（直播显示“直播”）
+    std::wstring text;
+    if (st.live) {
+        text = L"直播";
+    } else if (st.dur > 0) {
+        const bool hours = st.dur >= 3600;
+        text = fmtTime(st.pos, hours) + L" / " + fmtTime(st.dur, hours);
+    }
+    D2D1_RECT_F vb = buttonRect(BtnVolume);
+    if (timeFont_ && !text.empty())
+        dc->DrawText(text.c_str(), UINT32(text.size()), timeFont_.Get(),
+                     D2D1::RectF(t.right + 16 * k, vb.top, t.right + 300 * k, vb.bottom), brush_.Get());
 }
 
 void App::renderLoop() {
@@ -606,8 +776,8 @@ void App::renderLoop() {
         std::lock_guard lk(playerMu_);
         const double now = nowMs();
         VFramePtr frame;
-        double pos = 0, dur = 0;
-        bool paused = true;
+        double pos = 0, dur = 0, ahead = 0;
+        bool paused = true, live = false, buffering = false, network = false, ready = false;
         bool fromScrub = false;
         Scrubber::Result sr;
         std::string err;
@@ -615,12 +785,17 @@ void App::renderLoop() {
             std::lock_guard ul(uiMu_);
             err = error_;
         }
+        network = player_ && player_->network();
         if (player_ && player_->ready()) {
             bool changed = false;
             VFramePtr main = player_->pick(now / 1000.0, vsync, &changed);
             const MediaInfo& mi = player_->info();
             dur = mi.duration;
             paused = player_->paused();
+            live = player_->live();
+            buffering = player_->buffering();
+            ready = true;
+            if (player_->network()) ahead = player_->bufferedAhead();
             pos = player_->position(now / 1000.0) - mi.startTime;
             if (scrubShowing_) {
                 // 松手后：播放管线新位置的第一帧出来就切回
@@ -652,8 +827,8 @@ void App::renderLoop() {
             if (scrubShowing_ || dragging_) pos = dragPos_ - mi.startTime;
         }
 
-        const bool controls =
-            paused || dragging_ || hoverBar_ || hoverBtn_ != BtnNone || nowMs() - lastMouseMove_ < kHideMs;
+        const bool controls = paused || dragging_ || volDragging_ || hoverBar_ || hoverVol_ || hoverBtn_ != BtnNone ||
+                              nowMs() - lastMouseMove_ < kHideMs || urlInputOpen();
 
         // 画
         RECT dst{0, 0, LONG(renderer_.width()), LONG(renderer_.height())};
@@ -669,13 +844,11 @@ void App::renderLoop() {
             ID2D1DeviceContext* dc = renderer_.dc();
             renderer_.beginDraw();
             if (!blitted) dc->Clear(D2D1::ColorF(0, 0, 0, 1));
-            if (!err.empty() && msgFont_) {
-                std::wstring m = L"无法打开：" + std::wstring(err.begin(), err.end());
-                brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.8f));
-                dc->DrawText(m.c_str(), UINT32(m.size()), msgFont_.Get(),
-                             D2D1::RectF(0, 0, float(clientW_), float(clientH_)), brush_.Get());
-            }
-            drawOverlay(dc, pos, dur, paused, controls);
+            ensureOverlayResources(dc);
+            drawOverlay(dc, OverlayState{pos, dur, ahead, paused, controls, live});
+            if (!err.empty()) drawMessage(dc, L"无法打开：" + std::wstring(err.begin(), err.end()));
+            else if (network && (!ready || !firstFrameShown_)) drawMessage(dc, L"正在连接…");
+            else if (buffering) drawMessage(dc, L"缓冲中…");
             renderer_.endDraw();
             {
                 std::lock_guard sl(shotMu_);

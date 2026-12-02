@@ -5,6 +5,8 @@
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 
+#include <algorithm>
+
 #include "common.h"
 #include "trace.h"
 
@@ -138,6 +140,19 @@ void AudioOut::run() {
         double nextPts = 0;
         size_t n = ring_->read(reinterpret_cast<float*>(data), avail, &nextPts);
         if (n < avail) ZeroMemory(data + n * size_t(4 * ch_), (avail - n) * size_t(4 * ch_));
+        {
+            // 音量：每帧向目标增益靠近一点（约 10ms 走完），整块为 1 时跳过
+            const float target = gain_;
+            if (target != 1.0f || curGain_ != 1.0f) {
+                float* f = reinterpret_cast<float*>(data);
+                const float step = 1.0f / (0.01f * float(rate_));
+                for (size_t i = 0; i < n; ++i) {
+                    if (curGain_ < target) curGain_ = std::min(target, curGain_ + step);
+                    else if (curGain_ > target) curGain_ = std::max(target, curGain_ - step);
+                    for (int c = 0; c < ch_; ++c) f[i * size_t(ch_) + size_t(c)] *= curGain_;
+                }
+            }
+        }
         render->ReleaseBuffer(avail, 0);
         if (n > 0) {
             // 设备缓冲里排在最新这批真实样本前面的是 padding 帧旧数据；“正在被听到”的时间 = 下一帧 - 已排队的

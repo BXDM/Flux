@@ -11,6 +11,7 @@ namespace fx {
 double secondsNow() { return nowMs() / 1000.0; }
 
 void Player::open(const std::wstring& path, bool startPaused) {
+    network_ = isNetworkUrl(path);
     paused_ = startPaused;
     clock_.setPaused(startPaused, secondsNow());
     loadTh_ = std::thread([this, path] { load(path); });
@@ -142,9 +143,12 @@ void Player::demuxLoop() {
                 continue;
             }
             // 背压：队列够多就等（seek / 退出时被唤醒）
-            const bool vFull = info_.vidx < 0 || (vq_.count() > 30 && tsToSec(vq_.duration(), info_.vtb) > 1.0);
-            const bool aFull = !haveAudio_ || (aq_.count() > 30 && tsToSec(aq_.duration(), info_.atb) > 1.0);
-            if (eof_ || vq_.bytes() + aq_.bytes() > (64u << 20) || (vFull && aFull)) {
+            // 本地文件读得快，队列里放 1 秒就够；网络流提前缓存最多 60 秒（256 MB 封顶），扛网络抖动
+            const double ahead = network_ ? 60.0 : 1.0;
+            const size_t maxBytes = network_ ? (256u << 20) : (64u << 20);
+            const bool vFull = info_.vidx < 0 || (vq_.count() > 30 && tsToSec(vq_.duration(), info_.vtb) > ahead);
+            const bool aFull = !haveAudio_ || (aq_.count() > 30 && tsToSec(aq_.duration(), info_.atb) > ahead);
+            if (eof_ || vq_.bytes() + aq_.bytes() > maxBytes || (vFull && aFull)) {
                 demuxCv_.wait_for(lk, std::chrono::milliseconds(eof_ ? 50 : 5));
                 continue;
             }
@@ -290,12 +294,18 @@ void Player::audioLoop() {
     av_frame_free(&fr);
 }
 
+double Player::bufferedAhead() const {
+    if (info_.vidx >= 0) return tsToSec(vq_.duration(), info_.vtb);
+    return haveAudio_ ? tsToSec(aq_.duration(), info_.atb) : 0.0;
+}
+
 void Player::setPaused(bool p) {
     if (!p && ended_) {  // 播完后再按播放：从头开始
         ended_ = false;
         seek(info_.startTime, true);
     }
     paused_ = p;
+    buffering_ = false;  // 暂停 / 继续都重新判断要不要缓冲
     clock_.setPaused(p, secondsNow());
     if (haveAudio_) aout_.setPaused(p);
     wake();
@@ -356,6 +366,21 @@ VFramePtr Player::pick(double now, double vsync, bool* changed) {
         }
         return q.empty();
     });
+    // 网络流断粮（帧和包都空了、又没到结尾）：暂停时钟和声音，攒够 2 秒（或读到结尾）再接着播
+    if (network_ && !paused_ && cur_ && cur_->serial == s) {
+        const bool starving = queueEmpty && vq_.count() == 0 && !eof_ && videoDrainedSerial_ != s;
+        if (!buffering_ && starving) {
+            buffering_ = true;
+            clock_.setPaused(true, now);
+            if (haveAudio_) aout_.setPaused(true);
+            trace(L"buffering...");
+        } else if (buffering_ && (eof_ || tsToSec(vq_.duration(), info_.vtb) >= 2.0)) {
+            buffering_ = false;
+            clock_.setPaused(false, now);
+            if (haveAudio_) aout_.setPaused(false);
+            trace(L"buffering done");
+        }
+    }
     if (queueEmpty && !ended_ && ready_ && videoDrainedSerial_ == s && cur_ && cur_->serial == s && !paused_) {
         ended_ = true;  // 播完：停在最后一帧
         paused_ = true;
