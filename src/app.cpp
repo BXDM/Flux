@@ -195,13 +195,14 @@ void App::fitWindowToVideo(bool show) {
         std::lock_guard lk(playerMu_);
         if (player_ && player_->infoReady() && player_->info().w > 0) {
             const MediaInfo& m = player_->info();
-            vw = m.w * av_q2d(m.sar);
-            vh = m.h;
+            // 按逻辑像素算（随系统缩放放大），高 DPI 屏上 720P 不会缩成一小块
+            vw = m.w * av_q2d(m.sar) * k;
+            vh = m.h * k;
         }
     }
     const double maxW = (wa.right - wa.left) * 0.85, maxH = (wa.bottom - wa.top) * 0.85;
     double s = std::min({1.0, maxW / vw, maxH / vh});
-    if (vw * s < 480 * k) s = 480 * k / vw;  // 太小的视频放大到能操作的尺寸
+    if (vw * s < 640 * k) s = std::min({640 * k / vw, maxW / vw, maxH / vh});  // 太小的视频放大到好操作的尺寸
     RECT r{0, 0, LONG(vw * s + 0.5), LONG(vh * s + 0.5)};
     AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     const int w = r.right - r.left, h = r.bottom - r.top;
