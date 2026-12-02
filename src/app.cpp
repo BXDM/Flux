@@ -12,7 +12,6 @@
 #include "res/resource.h"
 #include "svgicon.h"
 #include "trace.h"
-#include "urlinput.h"
 
 namespace fx {
 
@@ -145,13 +144,7 @@ void App::openFile(const std::wstring& path) {
     dragging_ = false;
     firstFrameShown_ = false;
     std::wstring name = path;
-    if (isNetworkUrl(path)) {  // 链接：取最后一段（去掉 ? 后的参数），取不到就显示整个链接
-        std::wstring p = path.substr(0, path.find_first_of(L"?#"));
-        size_t s = p.find_last_of(L'/');
-        if (s != std::wstring::npos && s + 1 < p.size() && p.find(L"://") + 2 < s) name = p.substr(s + 1);
-    } else if (size_t s = path.find_last_of(L'\\'); s != std::wstring::npos) {
-        name = path.substr(s + 1);
-    }
+    if (size_t s = path.find_last_of(L'\\'); s != std::wstring::npos) name = path.substr(s + 1);
     SetWindowTextW(hwnd_, (name + L" - Flux").c_str());
     trace(L"openFile %ls (%.1f ms to start)", path.c_str(), nowMs() - t0);
     wakeRender();
@@ -159,7 +152,7 @@ void App::openFile(const std::wstring& path) {
 
 void App::onPlayerReady() {
     std::lock_guard lk(playerMu_);
-    if (!player_ || !player_->ready() || scrub_ || player_->live()) return;
+    if (!player_ || !player_->ready() || scrub_) return;
     if (const AVCodecParameters* par = player_->videoPar()) {
         scrub_ = std::make_unique<Scrubber>(&gpu_, [this] { wakeRender(); });
         scrub_->start(path_, par, player_->info());
@@ -249,16 +242,15 @@ App::Bar App::bar() const {
 }
 
 D2D1_RECT_F App::buttonRect(Btn btn) const {
-    const float k = k_, s = std::round(36 * k), gap = std::round(2 * k);
+    const float k = k_, s = std::round(36 * k);
     const float cy = float(clientH_) - std::round(32 * k);
     Bar b = bar();
     const float l = b.left - std::round(8 * k), r = b.right + std::round(8 * k);  // 图标视觉上对齐进度条两端
-    // 左：播放、链接、时间；右：音量按钮、音量条、全屏
+    // 左：播放、时间；右：音量按钮、音量条、全屏
     const float volW = std::round(80 * k) + 2 * std::round(6 * k);  // 音量条连同两侧间距
     float x = 0;
     switch (btn) {
     case BtnPlay: x = l; break;
-    case BtnLink: x = l + s + gap; break;
     case BtnVolume: x = r - 2 * s - volW; break;
     case BtnFullscreen: x = r - s; break;
     default: return D2D1::RectF(0, 0, 0, 0);
@@ -267,7 +259,7 @@ D2D1_RECT_F App::buttonRect(Btn btn) const {
 }
 
 App::Btn App::buttonAt(float x, float y) const {
-    for (Btn b : {BtnPlay, BtnVolume, BtnLink, BtnFullscreen}) {
+    for (Btn b : {BtnPlay, BtnVolume, BtnFullscreen}) {
         D2D1_RECT_F r = buttonRect(b);
         if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b;
     }
@@ -278,7 +270,6 @@ void App::clickButton(Btn b) {
     switch (b) {
     case BtnPlay: togglePlay(); break;
     case BtnVolume: toggleMute(); break;
-    case BtnLink: openLink(); break;
     case BtnFullscreen: toggleFullscreen(); break;
     default: break;
     }
@@ -340,19 +331,6 @@ void App::saveSettings() {
     DWORD v = DWORD(std::lround(volume_ * 100)), m = muted_ ? 1 : 0;
     RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"Volume", REG_DWORD, &v, sizeof v);
     RegSetKeyValueW(HKEY_CURRENT_USER, kSettingsKey, L"Muted", REG_DWORD, &m, sizeof m);
-}
-
-void App::openLink() {
-    showUrlInput(
-        hwnd_, k_,
-        [this](const std::wstring& text) {
-            std::wstring s = text;
-            if (s.size() >= 2 && s.front() == L'"' && s.back() == L'"') s = s.substr(1, s.size() - 2);  // 带引号的路径
-            userSized_ = false;
-            openFile(s);
-        },
-        !scriptMode_);
-    noteInput();
 }
 
 double App::fracToSec(double frac) const {
@@ -579,10 +557,6 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             lastMouseMove_ = nowMs();
             toggleMute();
             return 0;
-        case 'L':
-        case 'U':
-            if (GetKeyState(VK_CONTROL) < 0) openLink();  // Ctrl+L / Ctrl+U 打开链接
-            return 0;
         }
         break;
     case WM_TIMER:
@@ -655,7 +629,6 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
             icVolHigh_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_HIGH), "#FFFFFF");
             icVolLow_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_LOW), "#FFFFFF");
             icVolMute_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_MUTE), "#FFFFFF");
-            icLink_ = loadSvg(dc5.Get(), resourceText(IDR_UI_LINK), "#FFFFFF");
         }
     }
 }
@@ -684,12 +657,6 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         const float px = b.left + span * float(std::clamp(st.pos / st.dur, 0.0, 1.0));
         brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.28f));
         dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - r, b.right, b.y + r), r, r), brush_.Get());
-        if (st.ahead > 0.05) {  // 网络流已缓存的部分
-            float bx = b.left + span * float(std::clamp((st.pos + st.ahead) / st.dur, 0.0, 1.0));
-            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.5f));
-            if (bx > px)
-                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - r, bx, b.y + r), r, r), brush_.Get());
-        }
         brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.95f));
         if (px > b.left)
             dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(b.left, b.y - r, px, b.y + r), r, r), brush_.Get());
@@ -712,7 +679,6 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     const float vol = muted_ ? 0.0f : volume_.load();
     button(BtnPlay, st.paused ? icPlay_.Get() : icPause_.Get());
     button(BtnVolume, vol <= 0.001f ? icVolMute_.Get() : vol < 0.5f ? icVolLow_.Get() : icVolHigh_.Get());
-    button(BtnLink, icLink_.Get());
     button(BtnFullscreen, fullscreen_ ? icFullExit_.Get() : icFull_.Get());
 
     // 音量条：和进度条同样 4px，圆点常显（不随悬停变化）
@@ -724,15 +690,13 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     if (vx > t.left) dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(t.left, t.top, vx, t.bottom), vr, vr), brush_.Get());
     dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(vx, vcy), 5 * k, 5 * k), brush_.Get());
 
-    // 时间（直播显示“直播”）
+    // 时间
     std::wstring text;
-    if (st.live) {
-        text = L"直播";
-    } else if (st.dur > 0) {
+    if (st.dur > 0) {
         const bool hours = st.dur >= 3600;
         text = fmtTime(st.pos, hours) + L" / " + fmtTime(st.dur, hours);
     }
-    D2D1_RECT_F lb = buttonRect(BtnLink);
+    D2D1_RECT_F lb = buttonRect(BtnPlay);
     if (timeFont_ && !text.empty())
         dc->DrawText(text.c_str(), UINT32(text.size()), timeFont_.Get(),
                      D2D1::RectF(lb.right + 10 * k, lb.top, lb.right + 300 * k, lb.bottom), brush_.Get());
@@ -778,8 +742,8 @@ void App::renderLoop() {
         std::lock_guard lk(playerMu_);
         const double now = nowMs();
         VFramePtr frame;
-        double pos = 0, dur = 0, ahead = 0;
-        bool paused = true, live = false, buffering = false, network = false, ready = false;
+        double pos = 0, dur = 0;
+        bool paused = true;
         bool fromScrub = false;
         Scrubber::Result sr;
         std::string err;
@@ -787,17 +751,12 @@ void App::renderLoop() {
             std::lock_guard ul(uiMu_);
             err = error_;
         }
-        network = player_ && player_->network();
         if (player_ && player_->ready()) {
             bool changed = false;
             VFramePtr main = player_->pick(now / 1000.0, vsync, &changed);
             const MediaInfo& mi = player_->info();
             dur = mi.duration;
             paused = player_->paused();
-            live = player_->live();
-            buffering = player_->buffering();
-            ready = true;
-            if (player_->network()) ahead = player_->bufferedAhead();
             pos = player_->position(now / 1000.0) - mi.startTime;
             if (scrubShowing_) {
                 // 松手后：播放管线新位置的第一帧出来就切回
@@ -830,7 +789,7 @@ void App::renderLoop() {
         }
 
         const bool controls = paused || dragging_ || volDragging_ || hoverBar_ || hoverVol_ || hoverBtn_ != BtnNone ||
-                              nowMs() - lastMouseMove_ < kHideMs || urlInputOpen();
+                              nowMs() - lastMouseMove_ < kHideMs;
 
         // 画
         RECT dst{0, 0, LONG(renderer_.width()), LONG(renderer_.height())};
@@ -847,10 +806,8 @@ void App::renderLoop() {
             renderer_.beginDraw();
             if (!blitted) dc->Clear(D2D1::ColorF(0, 0, 0, 1));
             ensureOverlayResources(dc);
-            drawOverlay(dc, OverlayState{pos, dur, ahead, paused, controls, live});
+            drawOverlay(dc, OverlayState{pos, dur, paused, controls});
             if (!err.empty()) drawMessage(dc, L"无法打开：" + std::wstring(err.begin(), err.end()));
-            else if (network && (!ready || !firstFrameShown_)) drawMessage(dc, L"正在连接…");
-            else if (buffering) drawMessage(dc, L"缓冲中…");
             renderer_.endDraw();
             {
                 std::lock_guard sl(shotMu_);

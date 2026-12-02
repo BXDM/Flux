@@ -4,7 +4,7 @@
 #include <string>
 
 #include "app.h"
-#include "media/source.h"
+#include "media/source.h"  // initFfmpegLog
 #include "register.h"
 #include "trace.h"
 
@@ -39,7 +39,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         }
         for (int i = 1; i < argc; ++i) {
             if (lstrcmpiW(argv[i], L"--script") == 0 && i + 1 < argc) script = argv[++i];
-            else if (path.empty()) path = fx::isNetworkUrl(argv[i]) ? std::wstring(argv[i]) : fullPath(argv[i]);
+            else if (path.empty()) path = fullPath(argv[i]);
         }
         LocalFree(argv);
     }

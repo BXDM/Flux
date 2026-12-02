@@ -1,4 +1,4 @@
-// 打开媒体源（本地文件；V0.3 起加网络流），整理出播放需要的流信息和关键帧索引。
+// 打开本地媒体文件，整理出播放需要的流信息和关键帧索引。Flux 是纯本地播放器，不打开网络地址。
 #pragma once
 
 #include <atomic>
@@ -26,8 +26,6 @@ AVFormatContext* openInput(const std::wstring& path, std::atomic<bool>* abort, b
 // 从已打开的上下文整理流信息、读关键帧索引
 MediaInfo describe(AVFormatContext* fmt);
 std::string toUtf8(const std::wstring& s);
-// 是不是网络地址（http / https / rtmp / rtsp / … 带 "://" 且不是 file://）
-bool isNetworkUrl(const std::wstring& s);
 // FFmpeg 自己的日志：开了 FLUX_TRACE 时把警告和错误转进打点日志（网络问题好查），否则全部静默
 void initFfmpegLog();
 

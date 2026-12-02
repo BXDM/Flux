@@ -15,7 +15,6 @@ IDR_UI_VOLUME_MUTE     RCDATA "ui/volume_mute.svg"
 IDR_UI_FULLSCREEN      RCDATA "ui/fullscreen.svg"
 IDR_UI_FULLSCREEN_EXIT RCDATA "ui/fullscreen_exit.svg"
 IDR_UI_OPEN            RCDATA "ui/open.svg"
-IDR_UI_LINK            RCDATA "ui/link.svg"
 
 1 RT_MANIFEST "app.manifest"
 

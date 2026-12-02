@@ -60,8 +60,8 @@ private:
         float left, right, y, hitTop, hitBottom;
     };
     Bar bar() const;
-    // 进度条下面一行：左边 播放 / 暂停、链接、时间；右边 音量按钮 + 音量条、全屏
-    enum Btn { BtnNone, BtnPlay, BtnVolume, BtnLink, BtnFullscreen };
+    // 进度条下面一行：左边 播放 / 暂停、时间；右边 音量按钮 + 音量条、全屏
+    enum Btn { BtnNone, BtnPlay, BtnVolume, BtnFullscreen };
     D2D1_RECT_F buttonRect(Btn b) const;
     Btn buttonAt(float x, float y) const;
     void clickButton(Btn b);
@@ -75,7 +75,6 @@ private:
     void applyVolume();  // 调用方不能持有 playerMu_
     void loadSettings();
     void saveSettings();
-    void openLink();     // 弹出链接输入框
     double fracToSec(double frac) const;
 
     // 拖动（鼠标和脚本共用）
@@ -87,8 +86,8 @@ private:
     // 渲染线程
     void renderLoop();
     struct OverlayState {
-        double pos = 0, dur = 0, ahead = 0;  // ahead：已缓存、还没播的秒数（网络流）
-        bool paused = true, controls = false, live = false;
+        double pos = 0, dur = 0;
+        bool paused = true, controls = false;
     };
     void drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st);
     void drawMessage(ID2D1DeviceContext* dc, const std::wstring& text);
@@ -145,7 +144,7 @@ private:
     ComPtr<ID2D1LinearGradientBrush> shade_;
     ComPtr<IDWriteTextFormat> timeFont_, msgFont_;
     ComPtr<ID2D1SvgDocument> icPlay_, icPause_, icFull_, icFullExit_;  // 界面图标（白色）
-    ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_, icLink_;
+    ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_;
     float resK_ = 0;
     float shadeH_ = 0;
 
