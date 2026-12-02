@@ -299,14 +299,14 @@ void drawIcon(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
 
 
 // 胶片造型：横向长方形（aspect = 宽 / 高，4:3 或 5:4），上下两条深色片边带一排齿孔，中间画面区放播放三角，
-// 格式名标签挂在底边正中。≤ 32 px 用简化版：长方形 + 播放三角，不画齿孔、不写字
+// 格式名标签挂在底边正中。≤ 32 px 用简化版：上下片边各 3 个孔 + 播放三角，不写字
 void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, float size, float aspect) {
     const float k = size / 512.0f;
     dc->SetTransform(D2D1::Matrix3x2F::Scale(k, k));
     ComPtr<ID2D1SolidColorBrush> sb;
     dc->CreateSolidColorBrush(rgb(0xFFFFFF), &sb);
     ID2D1Factory1* f = c.f.Get();
-    const bool small = size <= 32;
+    const bool small = size <= 32 && !gApp;  // 软件图标不分尺寸：任何大小都是同一个完整造型，只等比缩放
 
     const float W = small ? 492 : gApp ? 488 : 468;
     const float Hh = W / aspect;
@@ -326,8 +326,28 @@ void drawFilm(Ctx& c, ID2D1DeviceContext* dc, const Fmt& fm, const Palette& p, f
     dc->FillRoundedRectangle(frame, g.Get());
 
     if (small) {
+        // 小尺寸也是胶片：上下两条深色片边、各 3 个白孔（4 个放不下），中间播放三角。
+        // 标题栏（24 px）、任务栏（32 px）、资源管理器小图标用的都是这几档，不能只剩个三角
+        const float sband = Hh * 0.22f, shs = sband * 0.56f, smargin = W * 0.15f;
+        ComPtr<ID2D1RoundedRectangleGeometry> sclip;
+        f->CreateRoundedRectangleGeometry(frame, &sclip);
+        ComPtr<ID2D1Layer> slayer;
+        dc->CreateLayer(&slayer);
+        dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), sclip.Get()), slayer.Get());
+        sb->SetColor(rgb(p.shadow, 0.6f));
+        dc->FillRectangle(D2D1::RectF(L, T, R, T + sband), sb.Get());
+        dc->FillRectangle(D2D1::RectF(L, B - sband, R, B), sb.Get());
+        dc->PopLayer();
+        sb->SetColor(rgb(0xFFFFFF, 0.95f));
+        const float sstep = (W - 2 * smargin - shs) / 2;
+        for (int i = 0; i < 3; ++i) {
+            const float x = L + smargin + sstep * float(i);
+            for (float cy : {T + sband / 2, B - sband / 2})
+                dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, cy - shs / 2, x + shs, cy + shs / 2), 12, 12),
+                                         sb.Get());
+        }
         sb->SetColor(rgb(0xFFFFFF, 0.97f));
-        playTriangle(dc, f, 262, 256, Hh * 0.52f, 40, sb.Get());
+        playTriangle(dc, f, 262, 256, (Hh - 2 * sband) * 0.66f, 36, sb.Get());
         return;
     }
 

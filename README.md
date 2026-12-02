@@ -77,8 +77,8 @@ Flux 是纯本地播放器：只打开本地文件，不联网（FFmpeg 协议�
 
 | 文件 | 用途 |
 |---|---|
-| `src/res/app.ico` | 软件图标：`tools/filetype_icons.cpp app` 生成，和 MP4 文件图标同一个蓝色胶片，不挂格式名标签，上下各 4 个方孔；≤ 32 px 用只有卡片和三角的简化版 |
-| `src/res/filetypes/ft_*.ico` | 视频文件类型图标，每种格式一个（15 种，16–256 px），由 `tools/filetype_icons.cpp` 生成（Direct2D 直接画，DirectWrite 写格式名）。MP4/M4V 蓝、MKV 紫、MOV 灰蓝、WebM 绿、AVI 橙、WMV 天蓝、FLV 红、TS/M2TS/MTS 靛蓝、3GP 青绿、MPG/MPEG 金、OGV 粉；≤ 32 px 用不写字的简化版 |
+| `src/res/app.ico` | 软件图标：`tools/filetype_icons.cpp app` 生成，和 MP4 文件图标同一个蓝色胶片，不挂格式名标签，上下各 4 个方孔；不分尺寸，16 px 也是同一个完整造型等比缩小 |
+| `src/res/filetypes/ft_*.ico` | 视频文件类型图标，每种格式一个（15 种，16–256 px），由 `tools/filetype_icons.cpp` 生成（Direct2D 直接画，DirectWrite 写格式名）。MP4/M4V 蓝、MKV 紫、MOV 灰蓝、WebM 绿、AVI 橙、WMV 天蓝、FLV 红、TS/M2TS/MTS 靛蓝、3GP 青绿、MPG/MPEG 金、OGV 粉；≤ 32 px 用简化版（上下片边各 3 个孔 + 三角，不写字） |
 | `src/res/ui/*.svg` | 界面图标，24×24：13% 半透明填充 + 2 px 圆角描边，颜色写 currentColor（运行时换成白色 / 深色）；只有闭合轮廓才加填充 |
 
 界面图标现有：播放、暂停、音量高 / 低 / 静音、全屏 / 退出全屏、打开文件（预留）。
