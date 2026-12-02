@@ -60,7 +60,7 @@ private:
         float left, right, y, hitTop, hitBottom;
     };
     Bar bar() const;
-    // 进度条下面一行：左边 播放 / 暂停、音量按钮 + 音量条、时间；右边 链接、全屏
+    // 进度条下面一行：左边 播放 / 暂停、链接、时间；右边 音量按钮 + 音量条、全屏
     enum Btn { BtnNone, BtnPlay, BtnVolume, BtnLink, BtnFullscreen };
     D2D1_RECT_F buttonRect(Btn b) const;
     Btn buttonAt(float x, float y) const;

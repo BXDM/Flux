@@ -253,11 +253,13 @@ D2D1_RECT_F App::buttonRect(Btn btn) const {
     const float cy = float(clientH_) - std::round(32 * k);
     Bar b = bar();
     const float l = b.left - std::round(8 * k), r = b.right + std::round(8 * k);  // 图标视觉上对齐进度条两端
+    // 左：播放、链接、时间；右：音量按钮、音量条、全屏
+    const float volW = std::round(80 * k) + 2 * std::round(6 * k);  // 音量条连同两侧间距
     float x = 0;
     switch (btn) {
     case BtnPlay: x = l; break;
-    case BtnVolume: x = l + s + gap; break;
-    case BtnLink: x = r - 2 * s - gap; break;
+    case BtnLink: x = l + s + gap; break;
+    case BtnVolume: x = r - 2 * s - volW; break;
     case BtnFullscreen: x = r - s; break;
     default: return D2D1::RectF(0, 0, 0, 0);
     }
@@ -285,7 +287,7 @@ void App::clickButton(Btn b) {
 D2D1_RECT_F App::volTrack() const {
     const float k = k_;
     D2D1_RECT_F r = buttonRect(BtnVolume);
-    const float cy = (r.top + r.bottom) / 2, x0 = r.right + std::round(4 * k);
+    const float cy = (r.top + r.bottom) / 2, x0 = r.right + std::round(6 * k);
     return D2D1::RectF(x0, cy - 2 * k, x0 + std::round(80 * k), cy + 2 * k);
 }
 
@@ -730,10 +732,10 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         const bool hours = st.dur >= 3600;
         text = fmtTime(st.pos, hours) + L" / " + fmtTime(st.dur, hours);
     }
-    D2D1_RECT_F vb = buttonRect(BtnVolume);
+    D2D1_RECT_F lb = buttonRect(BtnLink);
     if (timeFont_ && !text.empty())
         dc->DrawText(text.c_str(), UINT32(text.size()), timeFont_.Get(),
-                     D2D1::RectF(t.right + 16 * k, vb.top, t.right + 300 * k, vb.bottom), brush_.Get());
+                     D2D1::RectF(lb.right + 10 * k, lb.top, lb.right + 300 * k, lb.bottom), brush_.Get());
 }
 
 void App::renderLoop() {
