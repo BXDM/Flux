@@ -3,8 +3,23 @@
 
 // 软件图标：app-icon.svg（≥48 像素）+ app-icon-small.svg（更小），tools/make_icon.cpp 生成（./build.sh icon）
 IDI_APP ICON "app.ico"
-// 视频文件类型图标：filetype-large.svg + filetype-small.svg（≤32 像素）
-IDI_FILETYPE ICON "filetype.ico"
+// 视频文件类型图标：横版胶片 + 格式名，按格式分色（tools/filetype_icons.cpp，./build.sh icon）
+// ID = IDI_FT_FIRST + 序号，序号与 src/register.cpp 的扩展名列表一致
+201 ICON "filetypes/ft_mp4.ico"
+202 ICON "filetypes/ft_m4v.ico"
+203 ICON "filetypes/ft_mkv.ico"
+204 ICON "filetypes/ft_mov.ico"
+205 ICON "filetypes/ft_webm.ico"
+206 ICON "filetypes/ft_avi.ico"
+207 ICON "filetypes/ft_wmv.ico"
+208 ICON "filetypes/ft_flv.ico"
+209 ICON "filetypes/ft_ts.ico"
+210 ICON "filetypes/ft_m2ts.ico"
+211 ICON "filetypes/ft_mts.ico"
+212 ICON "filetypes/ft_3gp.ico"
+213 ICON "filetypes/ft_mpg.ico"
+214 ICON "filetypes/ft_mpeg.ico"
+215 ICON "filetypes/ft_ogv.ico"
 
 // 界面图标（半透明填充 + 2px 圆角描边，currentColor），运行时用 Direct2D SVG 按 DPI 矢量绘制
 IDR_UI_PLAY            RCDATA "ui/play.svg"

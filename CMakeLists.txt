@@ -27,7 +27,7 @@ add_executable(Flux WIN32
 # app.rc 引用的图标、SVG、清单改了也要重新编资源（windres 不会自动报告这些依赖）
 file(GLOB FLUX_RC_DEPS CONFIGURE_DEPENDS
   ${CMAKE_SOURCE_DIR}/src/res/app.manifest ${CMAKE_SOURCE_DIR}/src/res/resource.h
-  ${CMAKE_SOURCE_DIR}/src/res/*.ico ${CMAKE_SOURCE_DIR}/src/res/ui/*.svg)
+  ${CMAKE_SOURCE_DIR}/src/res/*.ico ${CMAKE_SOURCE_DIR}/src/res/filetypes/*.ico ${CMAKE_SOURCE_DIR}/src/res/ui/*.svg)
 set_source_files_properties(src/res/app.rc PROPERTIES OBJECT_DEPENDS "${FLUX_RC_DEPS}")
 
 set(FLUX_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -59,6 +59,11 @@ add_executable(make_icon tools/make_icon.cpp)
 target_compile_definitions(make_icon PRIVATE ${FLUX_DEFS})
 target_link_options(make_icon PRIVATE -municode -static)
 target_link_libraries(make_icon PRIVATE d2d1 windowscodecs shlwapi ole32 uuid)
+# 带格式名标签的视频文件类型图标（审阅图 / 生成 ico）
+add_executable(filetype_icons tools/filetype_icons.cpp)
+target_compile_definitions(filetype_icons PRIVATE ${FLUX_DEFS})
+target_link_options(filetype_icons PRIVATE -municode -static)
+target_link_libraries(filetype_icons PRIVATE d2d1 dwrite windowscodecs shlwapi ole32 uuid)
 add_executable(icon_sheet tools/icon_sheet.cpp src/svgicon.cpp)
 target_compile_definitions(icon_sheet PRIVATE ${FLUX_DEFS})
 target_include_directories(icon_sheet PRIVATE src)

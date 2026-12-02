@@ -20,6 +20,7 @@ struct Ext {
     const wchar_t* ext;
     const wchar_t* name;
 };
+// 顺序与 src/res/resource.h 的 IDI_FT_* 资源（tools/filetype_icons.cpp 的格式表）一致
 const Ext kExts[] = {
     {L".mp4", L"MP4 视频"},   {L".m4v", L"M4V 视频"},     {L".mkv", L"MKV 视频"},    {L".mov", L"MOV 视频"},
     {L".webm", L"WebM 视频"}, {L".avi", L"AVI 视频"},     {L".wmv", L"WMV 视频"},    {L".flv", L"FLV 视频"},
@@ -55,7 +56,6 @@ int registerApp(bool quiet) {
     std::wstring command = L"\"" + exe + L"\" \"%1\"";
     // 负数 = 按资源 ID 取图标，不受图标在 exe 里的排序影响
     std::wstring appIcon = L"\"" + exe + L"\",-" + std::to_wstring(IDI_APP);
-    std::wstring typeIcon = L"\"" + exe + L"\",-" + std::to_wstring(IDI_FILETYPE);
     bool ok = true;
 
     // "打开方式"里显示的名字和图标
@@ -69,8 +69,11 @@ int registerApp(bool quiet) {
     ok &= setString(cu, kCapabilities, L"ApplicationDescription", L"快速、轻量的视频播放器");
     ok &= setString(cu, kCapabilities, L"ApplicationIcon", appIcon);
 
-    for (const Ext& e : kExts) {
+    for (size_t i = 0; i < std::size(kExts); ++i) {
+        const Ext& e = kExts[i];
         std::wstring pid = progId(e.ext);
+        // 每种格式自己的图标（资源 ID 顺序与 kExts 一致）
+        std::wstring typeIcon = L"\"" + exe + L"\",-" + std::to_wstring(IDI_FT_FIRST + int(i));
         ok &= setString(cu, app + L"\\SupportedTypes", e.ext, L"");
         // 文件类型：类型名、文件图标、打开命令
         std::wstring pk = classes + pid;

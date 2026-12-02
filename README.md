@@ -17,7 +17,7 @@ Windows 上在 Git Bash 里直接编译。FFmpeg 预编译包首次配置时自�
 ./build.sh          # → build/release/Flux.exe + FFmpeg DLL
 ./build.sh debug    # 带符号
 ./build.sh test     # 核心逻辑单测（关键帧索引、拖动策略、时钟、LRU）
-./build.sh icon     # 由 src/res/*.svg 重新生成 app.ico、filetype.ico，并在 build/release/ 出预览图
+./build.sh icon     # 重新生成 app.ico 和各格式文件类型图标（src/res/filetypes/），并在 build/release/ 出预览图
 ```
 
 ## 运行与操作
@@ -67,18 +67,18 @@ Flux 是纯本地播放器：只打开本地文件，不联网（FFmpeg 协议�
 | `src/script.cpp` | 脚本模式（自动拖动、移动鼠标、截图 + 打印统计），给基准测试和界面检查用 |
 | `src/svgicon.*` | SVG 图标：读 exe 里的 RCDATA，Direct2D 按 DPI 矢量绘制（与 Folio 同款） |
 | `tools/gen_samples.py` / `tools/bench.py` | 生成测试片 / 批量跑基准出表 |
-| `tools/make_icon.cpp` / `tools/icon_sheet.cpp` | 开发工具：SVG → 多尺寸 .ico（与 Folio 同款）/ 界面图标预览图 |
+| `tools/make_icon.cpp` / `tools/icon_sheet.cpp` / `tools/filetype_icons.cpp` | 开发工具：SVG → 多尺寸 .ico（与 Folio 同款）/ 界面图标预览图 / 文件类型图标（审阅图 + ico） |
 
 ## 图标
 
 和 Flick、Folio 同一套视觉：软件图标用珊瑚粉渐变（#FFA88C → #FF5C86 → #DC2360），柔和投影，7 px 圆角。
-视频文件图标用蓝色（#8FDBFF → #3EA6F7 → #1D6FE3），和软件图标区分开，一眼认出是视频文件。
+视频文件图标是横版胶片（4:3、上下各一排 4 个方孔）+ 格式名标签（Arial Black），按格式分色，一眼分出格式。
 全部以 SVG 为源，改了 SVG 跑 `./build.sh icon`。
 
 | 文件 | 用途 |
 |---|---|
 | `src/res/app-icon.svg` / `app-icon-small.svg` | 软件图标：圆角屏幕 + 播放三角 + 带拖动点的进度条（拖动跟手是 Flux 的招牌）；小于 48 px 用去掉投影和进度条的小图 |
-| `src/res/filetype-large.svg` / `filetype-small.svg` | 视频文件类型图标（文件关联用）：蓝色折角文档，标签里是播放三角；≤ 32 px 用小图 |
+| `src/res/filetypes/ft_*.ico` | 视频文件类型图标，每种格式一个（15 种，16–256 px），由 `tools/filetype_icons.cpp` 生成（Direct2D 直接画，DirectWrite 写格式名）。MP4/M4V 蓝、MKV 紫、MOV 灰蓝、WebM 绿、AVI 橙、WMV 天蓝、FLV 红、TS/M2TS/MTS 靛蓝、3GP 青绿、MPG/MPEG 金、OGV 粉；≤ 32 px 用不写字的简化版 |
 | `src/res/ui/*.svg` | 界面图标，24×24：13% 半透明填充 + 2 px 圆角描边，颜色写 currentColor（运行时换成白色 / 深色）；只有闭合轮廓才加填充 |
 
 界面图标现有：播放、暂停、音量高 / 低 / 静音、全屏 / 退出全屏、打开文件（预留）。

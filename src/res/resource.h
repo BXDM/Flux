@@ -2,7 +2,9 @@
 #pragma once
 
 #define IDI_APP 1        // 软件图标（app-icon*.svg → app.ico，./build.sh icon）
-#define IDI_FILETYPE 2   // 视频文件类型图标（filetype-*.svg → filetype.ico），文件关联用
+// 视频文件类型图标：每种格式一个（tools/filetype_icons.cpp 生成 src/res/filetypes/ft_*.ico），
+// 顺序与 src/register.cpp 的扩展名列表一致
+#define IDI_FT_FIRST 201
 
 // 界面图标（SVG，24×24 viewBox，src/res/ui/）
 #define IDR_UI_PLAY 101
