@@ -18,6 +18,7 @@ Windows 上在 Git Bash 里直接编译。FFmpeg 预编译包首次配置时自�
 ./build.sh          # → build/release/Flux.exe + FFmpeg DLL
 ./build.sh debug    # 带符号
 ./build.sh test     # 核心逻辑单测（关键帧索引、拖动策略、时钟、LRU）
+./build.sh icon     # 由 src/res/*.svg 重新生成 app.ico、filetype.ico，并在 build/release/ 出预览图
 ```
 
 ## 运行与操作
@@ -29,12 +30,15 @@ Flux.exe 视频.mp4
 | 操作 | 效果 |
 |---|---|
 | 拖文件进窗口 | 打开 |
+| 左下角 / 右下角按钮 | 播放暂停 / 全屏切换 |
 | 空格 | 播放 / 暂停（播完再按从头播） |
 | 按住进度条拖动 | 实时预览；松手从该位置继续（保持拖动前的播放 / 暂停状态） |
 | 双击画面 / F11 / 回车 | 全屏切换；Esc 退出全屏 |
 | Ctrl+W | 关闭 |
 
 设环境变量 `FLUX_TRACE=1` 后，耗时打点写到 `%TEMP%\flux-trace.log`。
+脚本模式（指令见 `src/script.cpp`，可自动拖动、移动鼠标、截图）：
+`Flux.exe 视频.mp4 --script "wait:800;pause;move:0.97,0.97;shot:C:\tmp\a.png;quit"`。
 
 ## 架构
 
@@ -51,8 +55,25 @@ Flux.exe 视频.mp4
 | `src/media/queues.h` | 包队列、帧队列、音频环形缓冲，都带 serial |
 | `src/renderer.*` | D3D11 设备 + 合成交换链（可等待式，最大延迟 1 帧）+ DirectComposition + D2D；视频处理器 YUV→RGB |
 | `src/app.*` | 窗口、输入、进度条、渲染线程、统计 |
-| `src/script.cpp` | 脚本模式（自动拖动 + 打印统计），给基准测试用 |
+| `src/script.cpp` | 脚本模式（自动拖动、移动鼠标、截图 + 打印统计），给基准测试和界面检查用 |
+| `src/svgicon.*` | SVG 图标：读 exe 里的 RCDATA，Direct2D 按 DPI 矢量绘制（与 Folio 同款） |
 | `tools/gen_samples.py` / `tools/bench.py` | 生成测试片 / 批量跑基准出表 |
+| `tools/make_icon.cpp` / `tools/icon_sheet.cpp` | 开发工具：SVG → 多尺寸 .ico（与 Folio 同款）/ 界面图标预览图 |
+
+## 图标
+
+和 Flick、Folio 同一套视觉：珊瑚粉渐变（#FFA88C → #FF5C86 → #DC2360）、柔和投影、7 px 圆角。
+全部以 SVG 为源，改了 SVG 跑 `./build.sh icon`。
+
+| 文件 | 用途 |
+|---|---|
+| `src/res/app-icon.svg` / `app-icon-small.svg` | 软件图标：圆角屏幕 + 播放三角 + 带拖动点的进度条（拖动跟手是 Flux 的招牌）；小于 48 px 用去掉投影和进度条的小图 |
+| `src/res/filetype-large.svg` / `filetype-small.svg` | 视频文件类型图标（文件关联用，V1.0）：Folio 的折角文档，标签里换成播放三角；≤ 32 px 用小图 |
+| `src/res/ui/*.svg` | 界面图标，24×24：13% 半透明填充 + 2 px 圆角描边，颜色写 currentColor（运行时换成白色 / 深色）；只有闭合轮廓才加填充 |
+
+界面图标现有：播放、暂停、音量高 / 低 / 静音、全屏 / 退出全屏、打开文件、网络地址（后几个留给 V0.2 / V0.3）。
+新增一个：SVG 放进 `src/res/ui/`，`src/res/resource.h` 加 ID，`src/res/app.rc` 加一行 RCDATA，
+代码里 `loadSvg(dc5, resourceText(ID), "#FFFFFF")` 建文档、`drawSvg` 画。
 
 ## 为什么快
 

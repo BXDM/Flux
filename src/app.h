@@ -5,6 +5,7 @@
 // 新位置的第一帧出来之前一直显示拖动帧，不黑屏。
 #pragma once
 
+#include <d2d1_3.h>
 #include <dwrite.h>
 
 #include <atomic>
@@ -59,6 +60,11 @@ private:
         float left, right, y, hitTop, hitBottom;
     };
     Bar bar() const;
+    // 进度条下面一行的按钮：左边播放 / 暂停，右边全屏
+    enum Btn { BtnNone, BtnPlay, BtnFullscreen };
+    D2D1_RECT_F buttonRect(Btn b) const;
+    Btn buttonAt(float x, float y) const;
+    void clickButton(Btn b);
     double fracToSec(double frac) const;
 
     // 拖动（鼠标和脚本共用）
@@ -69,7 +75,7 @@ private:
 
     // 渲染线程
     void renderLoop();
-    void drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool controls);
+    void drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool paused, bool controls);
     void ensureOverlayResources(ID2D1DeviceContext* dc);
 
     // 脚本模式（script.cpp）
@@ -98,6 +104,7 @@ private:
     std::atomic<int> clientW_{1}, clientH_{1};
     std::atomic<float> k_{1};
     std::atomic<bool> hoverBar_{false}, dragging_{false};
+    std::atomic<int> hoverBtn_{BtnNone};
     std::atomic<double> dragPos_{0};
     std::atomic<double> lastMouseMove_{0};  // ms
     std::atomic<double> inputAt_{0};        // 最近一次需要反映到画面的输入（ms）
@@ -110,7 +117,7 @@ private:
         double t, pos;
     };
     std::vector<Sample> dragHist_;
-    bool fullscreen_ = false;
+    std::atomic<bool> fullscreen_{false};
     WINDOWPLACEMENT savedPlacement_{};
     bool userSized_ = false;
 
@@ -118,6 +125,7 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1LinearGradientBrush> shade_;
     ComPtr<IDWriteTextFormat> timeFont_, msgFont_;
+    ComPtr<ID2D1SvgDocument> icPlay_, icPause_, icFull_, icFullExit_;  // 界面图标（白色）
     float resK_ = 0;
     float shadeH_ = 0;
 
@@ -127,12 +135,15 @@ private:
     struct Step {
         std::wstring op;
         double a = 0, b = 0, ms = 0;
+        std::wstring text;
     };
     std::vector<Step> script_;
     size_t scriptPos_ = 0;
     double stepStart_ = -1;
     std::atomic<bool> scriptMode_{false};
     std::atomic<bool> firstFrameShown_{false};
+    std::mutex shotMu_;
+    std::wstring shotPath_;  // 非空：渲染线程下一帧把画面存到这里（脚本 shot: 指令）
 };
 
 }  // namespace fx

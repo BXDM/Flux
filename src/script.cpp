@@ -6,6 +6,9 @@
 //   scrub:a-b,毫秒       在进度条上从比例 a 匀速拖到 b（按下后不松开）
 //   hold:毫秒            保持按住不动（触发停顿后的精确帧）
 //   release              松手
+//   move:x,y             鼠标移到窗口内比例位置 (x, y)（显示控件 / 悬停效果）
+//   fullscreen           切换全屏
+//   shot:文件.png        下一帧画面存成 PNG
 //   quit                 打印统计并退出
 // 脚本在第一帧视频上屏、拖动预览就绪之后才开始。
 #include <algorithm>
@@ -37,6 +40,10 @@ void App::startScript(const std::wstring& text) {
             std::wstring arg = item.substr(c + 1);
             if (s.op == L"scrub") {
                 swscanf(arg.c_str(), L"%lf-%lf,%lf", &s.a, &s.b, &s.ms);
+            } else if (s.op == L"move") {
+                swscanf(arg.c_str(), L"%lf,%lf", &s.a, &s.b);
+            } else if (s.op == L"shot") {
+                s.text = arg;
             } else {
                 s.ms = _wtof(arg.c_str());
             }
@@ -74,6 +81,16 @@ void App::scriptTick() {
         done = f >= 1.0;
     } else if (s.op == L"release") {
         endDrag();
+    } else if (s.op == L"move") {
+        // 走真实的消息处理（悬停判定、控件显示）
+        LPARAM lp = MAKELPARAM(int(s.a * clientW_), int(s.b * clientH_));
+        SendMessageW(hwnd_, WM_MOUSEMOVE, 0, lp);
+    } else if (s.op == L"fullscreen") {
+        toggleFullscreen();
+    } else if (s.op == L"shot") {
+        std::lock_guard sl(shotMu_);
+        shotPath_ = s.text;
+        wakeRender();
     } else if (s.op == L"quit") {
         KillTimer(hwnd_, 2);
         printMetrics();

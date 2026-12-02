@@ -1,6 +1,7 @@
 #include "renderer.h"
 
 #include <d3d10.h>
+#include <wincodec.h>
 
 #include <algorithm>
 #include <cwchar>
@@ -287,6 +288,37 @@ bool Renderer::blit(const VideoFrame* f, const RECT& dst) {
     st.Enable = TRUE;
     st.pInputSurface = view;
     return SUCCEEDED(vctx_->VideoProcessorBlt(vp, outView_.Get(), 0, 1, &st));
+}
+
+bool Renderer::saveBackbuffer(const std::wstring& path) {
+    D3D11_TEXTURE2D_DESC d;
+    backbuffer_->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> st;
+    if (FAILED(gpu_->device->CreateTexture2D(&d, nullptr, &st))) return false;
+    gpu_->context->CopyResource(st.Get(), backbuffer_.Get());
+    D3D11_MAPPED_SUBRESOURCE m;
+    if (FAILED(gpu_->context->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmap> bmp;
+    ComPtr<IWICStream> s;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> fr;
+    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGR;
+    bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+              SUCCEEDED(wic->CreateBitmapFromMemory(d.Width, d.Height, GUID_WICPixelFormat32bppBGR, m.RowPitch,
+                                                    m.RowPitch * d.Height, static_cast<BYTE*>(m.pData), &bmp)) &&
+              SUCCEEDED(wic->CreateStream(&s)) && SUCCEEDED(s->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+              SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) &&
+              SUCCEEDED(enc->Initialize(s.Get(), WICBitmapEncoderNoCache)) &&
+              SUCCEEDED(enc->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) &&
+              SUCCEEDED(fr->SetSize(d.Width, d.Height)) && SUCCEEDED(fr->SetPixelFormat(&pf)) &&
+              SUCCEEDED(fr->WriteSource(bmp.Get(), nullptr)) && SUCCEEDED(fr->Commit()) && SUCCEEDED(enc->Commit());
+    gpu_->context->Unmap(st.Get(), 0);
+    return ok;
 }
 
 void Renderer::beginDraw() {

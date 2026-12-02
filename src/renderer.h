@@ -11,6 +11,7 @@
 #include <dxgi1_3.h>
 
 #include <map>
+#include <string>
 #include <thread>
 #include <utility>
 
@@ -38,6 +39,8 @@ public:
     bool blit(const VideoFrame* f, const RECT& dst);
     // 丢掉除 keep 之外所有纹理的输入视图（视图持有纹理引用：不丢的话拖动预览解码器的纹理池释放不掉）
     void dropViewsExcept(ID3D11Texture2D* keep);
+    // 把后缓冲存成 PNG（脚本模式的 shot: 指令，开发用）。在 endDraw 之后、present 之前调用
+    bool saveBackbuffer(const std::wstring& path);
     void beginDraw();
     bool endDraw();   // false = 需要重建设备
     bool present();   // false = 设备丢失

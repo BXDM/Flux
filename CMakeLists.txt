@@ -15,6 +15,7 @@ add_executable(Flux WIN32
   src/app.cpp
   src/script.cpp
   src/renderer.cpp
+  src/svgicon.cpp
   src/trace.cpp
   src/media/source.cpp
   src/media/vdecoder.cpp
@@ -22,8 +23,10 @@ add_executable(Flux WIN32
   src/media/player.cpp
   src/media/scrubber.cpp
   src/res/app.rc)
+# app.rc 引用的图标、SVG、清单改了也要重新编资源（windres 不会自动报告这些依赖）
 file(GLOB FLUX_RC_DEPS CONFIGURE_DEPENDS
-  ${CMAKE_SOURCE_DIR}/src/res/app.manifest ${CMAKE_SOURCE_DIR}/src/res/*.ico)
+  ${CMAKE_SOURCE_DIR}/src/res/app.manifest ${CMAKE_SOURCE_DIR}/src/res/resource.h
+  ${CMAKE_SOURCE_DIR}/src/res/*.ico ${CMAKE_SOURCE_DIR}/src/res/ui/*.svg)
 set_source_files_properties(src/res/app.rc PROPERTIES OBJECT_DEPENDS "${FLUX_RC_DEPS}")
 
 set(FLUX_DEFS UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -38,7 +41,7 @@ foreach(l ${FFMPEG_LIBS})
   target_link_libraries(Flux PRIVATE ${FFMPEG_DIR}/lib/lib${l}.dll.a)
 endforeach()
 target_link_libraries(Flux PRIVATE
-  d2d1 d3d11 dxgi dcomp dwmapi dwrite
+  d2d1 d3d11 dxgi dcomp dwmapi dwrite windowscodecs
   dxguid imm32 ole32 shell32 shlwapi user32 uuid avrt winmm psapi)
 foreach(d ${FFMPEG_DLLS})
   add_custom_command(TARGET Flux POST_BUILD
@@ -49,3 +52,14 @@ endforeach()
 add_executable(test_core tests/test_core.cpp)
 target_include_directories(test_core PRIVATE src)
 target_link_options(test_core PRIVATE -static)
+
+# 开发工具（./build.sh icon）：SVG → 多尺寸 .ico（与 Folio 同款）；界面图标预览图
+add_executable(make_icon tools/make_icon.cpp)
+target_compile_definitions(make_icon PRIVATE ${FLUX_DEFS})
+target_link_options(make_icon PRIVATE -municode -static)
+target_link_libraries(make_icon PRIVATE d2d1 windowscodecs shlwapi ole32 uuid)
+add_executable(icon_sheet tools/icon_sheet.cpp src/svgicon.cpp)
+target_compile_definitions(icon_sheet PRIVATE ${FLUX_DEFS})
+target_include_directories(icon_sheet PRIVATE src)
+target_link_options(icon_sheet PRIVATE -municode -static)
+target_link_libraries(icon_sheet PRIVATE d2d1 windowscodecs shlwapi ole32 uuid)

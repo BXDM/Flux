@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "res/resource.h"
+#include "svgicon.h"
 #include "trace.h"
 
 namespace fx {
@@ -229,10 +231,31 @@ App::Bar App::bar() const {
     Bar b;
     b.left = std::round(16 * k);
     b.right = w - std::round(16 * k);
-    b.y = h - std::round(44 * k);
+    b.y = h - std::round(56 * k);
     b.hitTop = b.y - 14 * k;
-    b.hitBottom = b.y + 12 * k;
+    b.hitBottom = b.y + 10 * k;
     return b;
+}
+
+D2D1_RECT_F App::buttonRect(Btn btn) const {
+    const float k = k_, s = std::round(32 * k);
+    const float cy = float(clientH_) - std::round(24 * k);
+    Bar b = bar();
+    float x = btn == BtnPlay ? b.left - std::round(6 * k) : b.right + std::round(6 * k) - s;
+    return D2D1::RectF(x, cy - s / 2, x + s, cy + s / 2);
+}
+
+App::Btn App::buttonAt(float x, float y) const {
+    for (Btn b : {BtnPlay, BtnFullscreen}) {
+        D2D1_RECT_F r = buttonRect(b);
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b;
+    }
+    return BtnNone;
+}
+
+void App::clickButton(Btn b) {
+    if (b == BtnPlay) togglePlay();
+    else if (b == BtnFullscreen) toggleFullscreen();
 }
 
 double App::fracToSec(double frac) const {
@@ -366,8 +389,10 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         }
         Bar b = bar();
         bool hover = y >= b.hitTop && y <= b.hitBottom && x >= b.left - 8 && x <= b.right + 8;
-        if (hover != hoverBar_) {
+        int btn = buttonAt(x, y);
+        if (hover != hoverBar_ || btn != hoverBtn_) {
             hoverBar_ = hover;
+            hoverBtn_ = btn;
             noteInput();
         } else {
             wakeRender();  // 控件可能要重新显示
@@ -376,17 +401,22 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         tme.cbSize = sizeof tme;
         tme.dwFlags = TME_LEAVE;
         tme.hwndTrack = hwnd_;
-        TrackMouseEvent(&tme);
+        if (!scriptMode_) TrackMouseEvent(&tme);  // 脚本模式里真实光标不在窗口上，会立刻收到 WM_MOUSELEAVE
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (hoverBar_) {
+        if (hoverBar_ || hoverBtn_ != BtnNone) {
             hoverBar_ = false;
+            hoverBtn_ = BtnNone;
             noteInput();
         }
         return 0;
     case WM_LBUTTONDOWN: {
         float x = float(GET_X_LPARAM(l)), y = float(GET_Y_LPARAM(l));
+        if (Btn btn = buttonAt(x, y)) {
+            clickButton(btn);
+            return 0;
+        }
         Bar b = bar();
         if (y >= b.hitTop && y <= b.hitBottom && x >= b.left - 8 && x <= b.right + 8)
             beginDrag((x - b.left) / std::max(1.f, b.right - b.left));
@@ -399,8 +429,9 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         if (dragging_ && reinterpret_cast<HWND>(l) != hwnd_) endDrag();
         return 0;
     case WM_LBUTTONDBLCLK: {
-        Bar b = bar();
-        if (float(GET_Y_LPARAM(l)) < b.hitTop) toggleFullscreen();
+        float x = float(GET_X_LPARAM(l)), y = float(GET_Y_LPARAM(l));
+        if (Btn btn = buttonAt(x, y)) clickButton(btn);  // 快速点两下按钮 = 点两次，不算双击画面
+        else if (y < bar().hitTop) toggleFullscreen();
         return 0;
     }
     case WM_KEYDOWN:
@@ -478,9 +509,19 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
         msgFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         msgFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
+    if (timeFont_) timeFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    if (!icPlay_) {  // SVG 图标与 DPI 无关，建一次
+        ComPtr<ID2D1DeviceContext5> dc5;
+        if (SUCCEEDED(dc->QueryInterface(IID_PPV_ARGS(&dc5)))) {
+            icPlay_ = loadSvg(dc5.Get(), resourceText(IDR_UI_PLAY), "#FFFFFF");
+            icPause_ = loadSvg(dc5.Get(), resourceText(IDR_UI_PAUSE), "#FFFFFF");
+            icFull_ = loadSvg(dc5.Get(), resourceText(IDR_UI_FULLSCREEN), "#FFFFFF");
+            icFullExit_ = loadSvg(dc5.Get(), resourceText(IDR_UI_FULLSCREEN_EXIT), "#FFFFFF");
+        }
+    }
 }
 
-void App::drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool controls) {
+void App::drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool paused, bool controls) {
     ensureOverlayResources(dc);
     const float k = k_, w = float(clientW_), h = float(clientH_);
     if (!controls || dur <= 0) return;
@@ -500,19 +541,39 @@ void App::drawOverlay(ID2D1DeviceContext* dc, double pos, double dur, bool contr
                                  brush_.Get());
     if (active) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(px, b.y), 7 * k, 7 * k), brush_.Get());
 
+    // 按钮：悬停时垫一块 7px 圆角的浅色底（与 Flick / Folio 同一圆角）
+    ComPtr<ID2D1DeviceContext5> dc5;
+    dc->QueryInterface(IID_PPV_ARGS(&dc5));
+    auto button = [&](Btn id, ID2D1SvgDocument* icon) {
+        D2D1_RECT_F r = buttonRect(id);
+        if (hoverBtn_ == id) {
+            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.16f));
+            dc->FillRoundedRectangle(D2D1::RoundedRect(r, 7 * k, 7 * k), brush_.Get());
+        }
+        const float is = std::round(22 * k), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+        const float x = std::round(cx - is / 2), y = std::round(cy - is / 2);
+        if (dc5 && icon) drawSvg(dc5.Get(), icon, D2D1::RectF(x, y, x + is, y + is));
+    };
+    button(BtnPlay, paused ? icPlay_.Get() : icPause_.Get());
+    button(BtnFullscreen, fullscreen_ ? icFullExit_.Get() : icFull_.Get());
+
     const bool hours = dur >= 3600;
     std::wstring t = fmtTime(pos, hours) + L" / " + fmtTime(dur, hours);
+    D2D1_RECT_F pr = buttonRect(BtnPlay);
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.95f));
     if (timeFont_)
         dc->DrawText(t.c_str(), UINT32(t.size()), timeFont_.Get(),
-                     D2D1::RectF(b.left, b.y + 10 * k, b.left + 300 * k, b.y + 30 * k), brush_.Get());
+                     D2D1::RectF(pr.right + 8 * k, pr.top, pr.right + 300 * k, pr.bottom), brush_.Get());
 }
 
 void App::renderLoop() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);  // 截图（WIC）要用 COM
     timeBeginPeriod(1);
     WaitForSingleObject(renderer_.preparedEvent(), INFINITE);
     if (FAILED(renderer_.init(hwnd_, UINT(clientW_.load()), UINT(clientH_.load())))) {
         trace(L"renderer init failed");
         timeEndPeriod(1);
+        CoUninitialize();
         return;
     }
     const double vsync = refreshPeriodSec();
@@ -591,7 +652,8 @@ void App::renderLoop() {
             if (scrubShowing_ || dragging_) pos = dragPos_ - mi.startTime;
         }
 
-        const bool controls = paused || dragging_ || hoverBar_ || nowMs() - lastMouseMove_ < kHideMs;
+        const bool controls =
+            paused || dragging_ || hoverBar_ || hoverBtn_ != BtnNone || nowMs() - lastMouseMove_ < kHideMs;
 
         // 画
         RECT dst{0, 0, LONG(renderer_.width()), LONG(renderer_.height())};
@@ -613,8 +675,16 @@ void App::renderLoop() {
                 dc->DrawText(m.c_str(), UINT32(m.size()), msgFont_.Get(),
                              D2D1::RectF(0, 0, float(clientW_), float(clientH_)), brush_.Get());
             }
-            drawOverlay(dc, pos, dur, controls);
+            drawOverlay(dc, pos, dur, paused, controls);
             renderer_.endDraw();
+            {
+                std::lock_guard sl(shotMu_);
+                if (!shotPath_.empty()) {
+                    bool ok = renderer_.saveBackbuffer(shotPath_);
+                    trace(L"shot %ls: %ls", shotPath_.c_str(), ok ? L"ok" : L"FAILED");
+                    shotPath_.clear();
+                }
+            }
             renderer_.present();
         }
         const double presented = nowMs();
@@ -645,6 +715,7 @@ void App::renderLoop() {
         lastFramePtr = frame.get();
     }
     timeEndPeriod(1);
+    CoUninitialize();
 }
 
 }  // namespace fx

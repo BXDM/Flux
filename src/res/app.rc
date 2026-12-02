@@ -1,7 +1,21 @@
 #include <windows.h>
+#include "resource.h"
 
-// 软件图标：暂用 Folio 的图标占位，V0.2 换成 Flux 自己的
-1 ICON "app.ico"
+// 软件图标：app-icon.svg（≥48 像素）+ app-icon-small.svg（更小），tools/make_icon.cpp 生成（./build.sh icon）
+IDI_APP ICON "app.ico"
+// 视频文件类型图标：filetype-large.svg + filetype-small.svg（≤32 像素）
+IDI_FILETYPE ICON "filetype.ico"
+
+// 界面图标（半透明填充 + 2px 圆角描边，currentColor），运行时用 Direct2D SVG 按 DPI 矢量绘制
+IDR_UI_PLAY            RCDATA "ui/play.svg"
+IDR_UI_PAUSE           RCDATA "ui/pause.svg"
+IDR_UI_VOLUME_HIGH     RCDATA "ui/volume_high.svg"
+IDR_UI_VOLUME_LOW      RCDATA "ui/volume_low.svg"
+IDR_UI_VOLUME_MUTE     RCDATA "ui/volume_mute.svg"
+IDR_UI_FULLSCREEN      RCDATA "ui/fullscreen.svg"
+IDR_UI_FULLSCREEN_EXIT RCDATA "ui/fullscreen_exit.svg"
+IDR_UI_OPEN            RCDATA "ui/open.svg"
+IDR_UI_LINK            RCDATA "ui/link.svg"
 
 1 RT_MANIFEST "app.manifest"
 
