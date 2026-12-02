@@ -61,7 +61,9 @@ private:
     };
     Bar bar() const;
     // 进度条下面一行：左边 播放 / 暂停、时间；右边 音量按钮 + 音量条、全屏
-    enum Btn { BtnNone, BtnPlay, BtnVolume, BtnFullscreen };
+    // 全屏时顶部另有一条标题栏：文件名，右边 最小化、退出全屏、关闭（代替系统标题栏）
+    enum Btn { BtnNone, BtnPlay, BtnVolume, BtnFullscreen, BtnMinimize, BtnRestore, BtnClose };
+    float topBarHeight() const { return std::round(44 * float(k_)); }
     D2D1_RECT_F buttonRect(Btn b) const;
     Btn buttonAt(float x, float y) const;
     void clickButton(Btn b);
@@ -88,6 +90,7 @@ private:
     struct OverlayState {
         double pos = 0, dur = 0;
         bool paused = true, controls = false;
+        bool topBar = false;  // 全屏顶栏
     };
     void drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st);
     void drawMessage(ID2D1DeviceContext* dc, const std::wstring& text);
@@ -121,6 +124,8 @@ private:
     std::atomic<bool> hoverBar_{false}, dragging_{false};
     std::atomic<int> hoverBtn_{BtnNone};
     std::atomic<bool> hoverVol_{false}, volDragging_{false};
+    std::atomic<bool> hoverTop_{false};  // 全屏时鼠标在顶栏区域：顶栏一直显示
+    std::wstring title_;                 // 顶栏显示的文件名（uiMu_）
     std::atomic<float> volume_{1.0f};
     std::atomic<bool> muted_{false};
     std::atomic<double> dragPos_{0};
@@ -141,10 +146,11 @@ private:
 
     // 渲染线程私有
     ComPtr<ID2D1SolidColorBrush> brush_;
-    ComPtr<ID2D1LinearGradientBrush> shade_;
+    ComPtr<ID2D1LinearGradientBrush> shade_, topShade_;
     ComPtr<IDWriteTextFormat> timeFont_, msgFont_;
     ComPtr<ID2D1SvgDocument> icPlay_, icPause_, icFull_, icFullExit_;  // 界面图标（白色）
-    ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_;
+    ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_, icMin_, icClose_;
+    ComPtr<IDWriteTextFormat> titleFont_;
     float resK_ = 0;
     float shadeH_ = 0;
 

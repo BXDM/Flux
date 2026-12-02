@@ -146,6 +146,10 @@ void App::openFile(const std::wstring& path) {
     std::wstring name = path;
     if (size_t s = path.find_last_of(L'\\'); s != std::wstring::npos) name = path.substr(s + 1);
     SetWindowTextW(hwnd_, (name + L" - Flux").c_str());
+    {
+        std::lock_guard ul(uiMu_);
+        title_ = name;
+    }
     trace(L"openFile %ls (%.1f ms to start)", path.c_str(), nowMs() - t0);
     wakeRender();
 }
@@ -253,13 +257,21 @@ D2D1_RECT_F App::buttonRect(Btn btn) const {
     case BtnPlay: x = l; break;
     case BtnVolume: x = r - 2 * s - volW; break;
     case BtnFullscreen: x = r - s; break;
+    case BtnMinimize:
+    case BtnRestore:
+    case BtnClose: {  // 全屏顶栏右上角：最小化、退出全屏、关闭，宽一点好点
+        const float bw = std::round(46 * k), bh = topBarHeight();
+        const float right = float(clientW_) - (btn == BtnClose ? 0 : btn == BtnRestore ? bw : 2 * bw);
+        return D2D1::RectF(right - bw, 0, right, bh);
+    }
     default: return D2D1::RectF(0, 0, 0, 0);
     }
     return D2D1::RectF(x, cy - s / 2, x + s, cy + s / 2);
 }
 
 App::Btn App::buttonAt(float x, float y) const {
-    for (Btn b : {BtnPlay, BtnVolume, BtnFullscreen}) {
+    for (Btn b : {BtnPlay, BtnVolume, BtnFullscreen, BtnMinimize, BtnRestore, BtnClose}) {
+        if (b >= BtnMinimize && !fullscreen_) continue;  // 顶栏按钮只在全屏时有
         D2D1_RECT_F r = buttonRect(b);
         if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b;
     }
@@ -271,6 +283,9 @@ void App::clickButton(Btn b) {
     case BtnPlay: togglePlay(); break;
     case BtnVolume: toggleMute(); break;
     case BtnFullscreen: toggleFullscreen(); break;
+    case BtnMinimize: ShowWindow(hwnd_, SW_MINIMIZE); break;
+    case BtnRestore: toggleFullscreen(); break;
+    case BtnClose: PostMessageW(hwnd_, WM_CLOSE, 0, 0); break;
     default: break;
     }
 }
@@ -470,10 +485,12 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         bool hover = y >= b.hitTop && y <= b.hitBottom && x >= b.left - 8 && x <= b.right + 8;
         int btn = buttonAt(x, y);
         bool hv = volHit(x, y);
-        if (hover != hoverBar_ || btn != hoverBtn_ || hv != hoverVol_) {
+        bool ht = fullscreen_ && y < topBarHeight() + 12 * k_;  // 顶部一带（略宽于顶栏）
+        if (hover != hoverBar_ || btn != hoverBtn_ || hv != hoverVol_ || ht != hoverTop_) {
             hoverBar_ = hover;
             hoverBtn_ = btn;
             hoverVol_ = hv;
+            hoverTop_ = ht;
             noteInput();
         } else {
             wakeRender();  // 控件可能要重新显示
@@ -486,10 +503,11 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_MOUSELEAVE:
-        if (hoverBar_ || hoverBtn_ != BtnNone || hoverVol_) {
+        if (hoverBar_ || hoverBtn_ != BtnNone || hoverVol_ || hoverTop_) {
             hoverBar_ = false;
             hoverBtn_ = BtnNone;
             hoverVol_ = false;
+            hoverTop_ = false;
             noteInput();
         }
         return 0;
@@ -605,6 +623,14 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
     dc->CreateGradientStopCollection(stops, 2, &coll);
     const float h = float(clientH_);
     shade_.Reset();
+    topShade_.Reset();
+    {
+        D2D1_GRADIENT_STOP ts[2] = {{0, D2D1::ColorF(0, 0, 0, 0.6f)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
+        ComPtr<ID2D1GradientStopCollection> tc;
+        dc->CreateGradientStopCollection(ts, 2, &tc);
+        dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 80 * k)),
+                                      tc.Get(), &topShade_);
+    }
     dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, h - 120 * k), D2D1::Point2F(0, h)),
                                   coll.Get(), &shade_);
     timeFont_.Reset();
@@ -619,6 +645,18 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
         msgFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     if (timeFont_) timeFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    titleFont_.Reset();
+    renderer_.dwrite()->CreateTextFormat(L"Microsoft YaHei UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                         DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14 * k, L"zh-CN",
+                                         &titleFont_);
+    if (titleFont_) {
+        titleFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        titleFont_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        ComPtr<IDWriteInlineObject> ell;
+        renderer_.dwrite()->CreateEllipsisTrimmingSign(titleFont_.Get(), &ell);
+        titleFont_->SetTrimming(&tr, ell.Get());  // 文件名太长用省略号收尾
+    }
     if (!icPlay_) {  // SVG 图标与 DPI 无关，建一次
         ComPtr<ID2D1DeviceContext5> dc5;
         if (SUCCEEDED(dc->QueryInterface(IID_PPV_ARGS(&dc5)))) {
@@ -629,6 +667,8 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
             icVolHigh_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_HIGH), "#FFFFFF");
             icVolLow_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_LOW), "#FFFFFF");
             icVolMute_ = loadSvg(dc5.Get(), resourceText(IDR_UI_VOLUME_MUTE), "#FFFFFF");
+            icMin_ = loadSvg(dc5.Get(), resourceText(IDR_UI_MINIMIZE), "#FFFFFF");
+            icClose_ = loadSvg(dc5.Get(), resourceText(IDR_UI_CLOSE), "#FFFFFF");
         }
     }
 }
@@ -647,6 +687,38 @@ void App::drawMessage(ID2D1DeviceContext* dc, const std::wstring& text) {
 void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     ensureOverlayResources(dc);
     const float k = k_, w = float(clientW_), h = float(clientH_);
+    ComPtr<ID2D1DeviceContext5> dc5;
+    dc->QueryInterface(IID_PPV_ARGS(&dc5));
+    auto icon = [&](D2D1_RECT_F r, ID2D1SvgDocument* doc, float size) {
+        const float is = std::round(size * k), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+        const float x = std::round(cx - is / 2), y = std::round(cy - is / 2);
+        if (dc5 && doc) drawSvg(dc5.Get(), doc, D2D1::RectF(x, y, x + is, y + is));
+    };
+
+    // 全屏顶栏（代替系统标题栏）：文件名 + 最小化 / 退出全屏 / 关闭
+    if (st.topBar) {
+        const float tb = topBarHeight();
+        dc->FillRectangle(D2D1::RectF(0, 0, w, 80 * k), topShade_.Get());
+        for (Btn id : {BtnMinimize, BtnRestore, BtnClose}) {
+            D2D1_RECT_F r = buttonRect(id);
+            if (hoverBtn_ == id) {  // 关闭悬停变红，和系统标题栏一致
+                brush_->SetColor(id == BtnClose ? D2D1::ColorF(0.91f, 0.07f, 0.14f, 0.95f) : D2D1::ColorF(1, 1, 1, 0.16f));
+                dc->FillRectangle(r, brush_.Get());
+            }
+            icon(r, id == BtnMinimize ? icMin_.Get() : id == BtnRestore ? icFullExit_.Get() : icClose_.Get(), 18);
+        }
+        std::wstring t;
+        {
+            std::lock_guard ul(uiMu_);
+            t = title_;
+        }
+        if (titleFont_ && !t.empty()) {
+            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.92f));
+            const float right = buttonRect(BtnMinimize).left - 16 * k;
+            dc->DrawText(t.c_str(), UINT32(t.size()), titleFont_.Get(), D2D1::RectF(16 * k, 0, right, tb), brush_.Get());
+        }
+    }
+
     if (!st.controls) return;
     dc->FillRectangle(D2D1::RectF(0, h - 120 * k, w, h), shade_.Get());
 
@@ -664,8 +736,6 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
     }
 
     // 按钮：悬停时垫一块 7px 圆角的浅色底（与 Flick / Folio 同一圆角）
-    ComPtr<ID2D1DeviceContext5> dc5;
-    dc->QueryInterface(IID_PPV_ARGS(&dc5));
     auto button = [&](Btn id, ID2D1SvgDocument* icon) {
         D2D1_RECT_F r = buttonRect(id);
         if (hoverBtn_ == id) {
@@ -788,7 +858,8 @@ void App::renderLoop() {
             if (scrubShowing_ || dragging_) pos = dragPos_ - mi.startTime;
         }
 
-        const bool controls = paused || dragging_ || volDragging_ || hoverBar_ || hoverVol_ || hoverBtn_ != BtnNone ||
+        const bool controls = paused || dragging_ || volDragging_ || hoverBar_ || hoverVol_ || hoverTop_ ||
+                              hoverBtn_ != BtnNone ||
                               nowMs() - lastMouseMove_ < kHideMs;
 
         // 画
@@ -806,7 +877,7 @@ void App::renderLoop() {
             renderer_.beginDraw();
             if (!blitted) dc->Clear(D2D1::ColorF(0, 0, 0, 1));
             ensureOverlayResources(dc);
-            drawOverlay(dc, OverlayState{pos, dur, paused, controls});
+            drawOverlay(dc, OverlayState{pos, dur, paused, controls, fullscreen_ && (controls || hoverTop_)});
             if (!err.empty()) drawMessage(dc, L"无法打开：" + std::wstring(err.begin(), err.end()));
             renderer_.endDraw();
             {
