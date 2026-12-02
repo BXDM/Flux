@@ -25,6 +25,19 @@ constexpr UINT_PTR TIMER_SCRIPT = 2;
 constexpr double kHideMs = 2000;      // 播放中鼠标不动多久隐藏控件
 const wchar_t kClass[] = L"FluxPlayer";
 
+// 分辨率标签：按画面档位取名（长边或短边任一达到就算，兼容 1920×800 这类宽银幕和竖屏）
+std::wstring resolutionTag(int w, int h) {
+    if (w <= 0 || h <= 0) return {};
+    const int lo = std::min(w, h), hi = std::max(w, h);
+    if (hi >= 7680 || lo >= 4320) return L"8K";
+    if (hi >= 3840 || lo >= 2160) return L"4K";
+    if (hi >= 2560 || lo >= 1440) return L"2K";
+    if (hi >= 1920 || lo >= 1080) return L"1080P";
+    if (hi >= 1280 || lo >= 720) return L"720P";
+    if (lo >= 480) return L"480P";
+    return std::to_wstring(lo) + L"P";
+}
+
 std::wstring fmtTime(double s, bool hours) {
     if (!(s >= 0)) s = 0;
     long t = long(s);
@@ -695,6 +708,13 @@ void App::ensureOverlayResources(ID2D1DeviceContext* dc) {
         msgFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
     if (timeFont_) timeFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    tagFont_.Reset();  // 分辨率标签：小号半粗
+    renderer_.dwrite()->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                         DWRITE_FONT_STRETCH_NORMAL, 10.5f * k, L"zh-CN", &tagFont_);
+    if (tagFont_) {
+        tagFont_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        tagFont_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
     glyphFont_.Reset();  // 系统标题栏按钮的图标字体，10 逻辑像素
     renderer_.dwrite()->CreateTextFormat(L"Segoe MDL2 Assets", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
                                          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 10 * k, L"zh-CN",
@@ -855,9 +875,33 @@ void App::drawOverlay(ID2D1DeviceContext* dc, const OverlayState& st) {
         text = fmtTime(st.pos, hours) + L" / " + fmtTime(st.dur, hours);
     }
     D2D1_RECT_F pb = buttonRect(BtnPlay);
-    if (timeFont_ && !text.empty())
-        dc->DrawText(text.c_str(), UINT32(text.size()), timeFont_.Get(),
-                     D2D1::RectF(pb.right + 10 * k, pb.top, pb.right + 300 * k, pb.bottom), brush_.Get());
+    if (!timeFont_ || text.empty()) return;
+    const float tx = pb.right + 10 * k;
+    ComPtr<IDWriteTextLayout> tl;
+    renderer_.dwrite()->CreateTextLayout(text.c_str(), UINT32(text.size()), timeFont_.Get(), 300 * k, pb.bottom - pb.top,
+                                         &tl);
+    if (!tl) return;
+    dc->DrawTextLayout(D2D1::Point2F(tx, pb.top), tl.Get(), brush_.Get());
+
+    // 分辨率标签：时间右边一个描边小圆角框（4K / 1080P …）
+    if (!tagFont_ || !player_ || !player_->infoReady()) return;
+    const std::wstring tag = resolutionTag(player_->info().w, player_->info().h);
+    if (tag.empty()) return;
+    DWRITE_TEXT_METRICS tm{};
+    tl->GetMetrics(&tm);
+    ComPtr<IDWriteTextLayout> gl;
+    renderer_.dwrite()->CreateTextLayout(tag.c_str(), UINT32(tag.size()), tagFont_.Get(), 200 * k, 16 * k, &gl);
+    if (!gl) return;
+    DWRITE_TEXT_METRICS gm{};
+    gl->GetMetrics(&gm);
+    const float gw = std::round(gm.width + 10 * k), gh = std::round(16 * k);
+    const float gx = std::round(tx + tm.width + 10 * k), gy = std::round((pb.top + pb.bottom - gh) / 2);
+    const float sw = std::max(1.0f, std::round(k));
+    const D2D1_RECT_F gr = D2D1::RectF(gx + sw / 2, gy + sw / 2, gx + gw - sw / 2, gy + gh - sw / 2);
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.7f));
+    dc->DrawRoundedRectangle(D2D1::RoundedRect(gr, 3 * k, 3 * k), brush_.Get(), sw);
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.9f));
+    dc->DrawTextLayout(D2D1::Point2F(gx + (gw - 200 * k) / 2, gy), gl.Get(), brush_.Get());
 }
 
 void App::renderLoop() {

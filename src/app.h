@@ -157,7 +157,7 @@ private:
     // 渲染线程私有
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1LinearGradientBrush> shade_, topShade_;
-    ComPtr<IDWriteTextFormat> timeFont_, msgFont_;
+    ComPtr<IDWriteTextFormat> timeFont_, msgFont_, tagFont_;
     ComPtr<ID2D1SvgDocument> icPlay_, icPause_, icFull_, icFullExit_;  // 界面图标（白色）
     ComPtr<ID2D1SvgDocument> icVolHigh_, icVolLow_, icVolMute_, icMin_, icClose_;
     ComPtr<IDWriteTextFormat> titleFont_, glyphFont_;
